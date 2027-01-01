@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -7,12 +7,41 @@ name = "tw-balance"
 version = "0.1.0"
 description = "Balanced A/B covariate matching via Bisection SDP + Top-Waterfill rounding with exact Fisher randomization inference"
 readme = "README.md"
-license = { text = "MIT" }
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [
+    { name = "Adam Noonan" },
+]
 requires-python = ">=3.10"
+keywords = [
+    "ab-testing",
+    "causal-inference",
+    "experimental-design",
+    "covariate-balance",
+    "randomization-inference",
+    "sdp",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Science/Research",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Mathematics",
+    "Topic :: Scientific/Engineering :: Information Analysis",
+]
 dependencies = [
     "numpy>=1.24",
     "scipy>=1.10",
 ]
+
+[project.urls]
+Homepage = "https://github.com/ACNoonan/tw-balance"
+Repository = "https://github.com/ACNoonan/tw-balance"
+Issues = "https://github.com/ACNoonan/tw-balance/issues"
 
 [project.scripts]
 tw-balance = "tw_balance.cli:main"

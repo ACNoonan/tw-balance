@@ -7,7 +7,7 @@ Pure `numpy` + `scipy` (zero external SDP solvers). Targets small- and medium-`n
 ## Install
 
 ```bash
-pip install -e .
+pip install tw-balance
 ```
 
 ## Quick Start
