@@ -4,7 +4,7 @@
 
 ```
 pyproject.toml                          PEP 621 package metadata & `tw-balance` CLI entrypoint (v0.3.1)
-README.md                               API docs, CLI usage, and full benchmark suite summaries
+README.md                               what it is, quick start, options, CLI, and a benchmark summary
 STRUCTURE.md                            this file
 LICENSE                                 MIT license
 src/tw_balance/
@@ -12,6 +12,8 @@ src/tw_balance/
   core.py                               Bisection SDP, Top-Waterfill, 1-swap, K-block unequal splits, strata/weights/impute, robustness, multi-arm
   inference.py                          randomization_pool (+ max_eig_cov), studentized/Ridge-CUPED fisher_test, fisher_ci
   cli.py                                CSV CLI (--treat-frac, --robustness, --strata-col, --weights, --impute, --arms, --solver)
+docs/
+  benchmarks.md                         full benchmark tables, ablations, timings and edge cases
 tests/
   test_tw_balance.py                    13-group verification suite (runs under `python -W error`)
 benchmarks/

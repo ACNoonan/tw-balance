@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "tw-balance"
 version = "0.3.1"
-description = "Balanced A/B covariate matching via Bisection SDP + Top-Waterfill rounding with exact Fisher randomization inference"
+description = "Balanced treatment/control assignment for A/B tests and randomized experiments (covariate balancing, unequal holdouts, multi-arm) with Fisher randomization inference"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -20,6 +20,11 @@ keywords = [
     "covariate-balance",
     "randomization-inference",
     "sdp",
+    "a/b testing",
+    "rerandomization",
+    "randomized controlled trial",
+    "treatment assignment",
+    "cuped",
 ]
 classifiers = [
     "Development Status :: 4 - Beta",
@@ -42,6 +47,8 @@ dependencies = [
 Homepage = "https://github.com/ACNoonan/tw-balance"
 Repository = "https://github.com/ACNoonan/tw-balance"
 Issues = "https://github.com/ACNoonan/tw-balance/issues"
+Documentation = "https://github.com/ACNoonan/tw-balance#readme"
+Benchmarks = "https://github.com/ACNoonan/tw-balance/blob/main/docs/benchmarks.md"
 
 [project.scripts]
 tw-balance = "tw_balance.cli:main"
