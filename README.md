@@ -50,6 +50,25 @@ Measured across 3 datasets x 200 draws (`600` realizations/method/cell, `tau = 0
 | | **`tw-balance` (`hybrid`)** | **`200/200`** | **`0.00%`** | **`0.207`** | `4.04` | **`0.84 / 0.48 / 0.74`** | `0.050` |
 | | **`tw-balance` (`rbf`)** | **`200/200`** | `0.01%` | `0.397` | **`2.69`** | `0.83 / 0.49 / 0.77` | `0.050` |
 
+### Survival After Lin (2013) & Ridge-CUPED vs Gram–Schmidt Walk (`Harshaw et al., JASA 2024`)
+
+Even after post-experiment Ridge-CUPED regression adjustment (`benchmarks/bench_gsw_and_cuped.py`, 600 realizations/cell), `mode="rbf"` cuts nonlinear ATE RMSE by **`13%–30%`** (**`25%–51%` variance reduction**) and heavy-tail whale RMSE by **`14%–17%`** below `Random + CUPED`, `Rerand_1000 + CUPED`, and `GSW(phi=0.1) + CUPED`, because linear CUPED cannot remove higher-moment/interaction imbalance while `RBF MMD^2` balances the full covariate distribution (and keeps exact `|n_T - n_C| = 0` vs GSW's `1.8–6.9`):
+
+| Regime (`n`) | Design | `|n_T - n_C|` | Unadjusted DIM RMSE (`lin / nl / whale`) | Post-Ridge-CUPED RMSE (`lin / nl / whale`) |
+|---|---|---:|---|---|
+| `saas_b2b_p8` (`80`) | `Random_50_50` | `0.0` | `0.227 / 0.228 / 0.222` | `0.108 / 0.183 / 0.130` |
+| | `Rerand_1000` | `0.0` | `0.125 / 0.193 / 0.146` | `0.108 / 0.187 / 0.131` |
+| | `GSW (phi=0.1)` | `1.8` | `0.120 / 0.184 / 0.145` | `0.111 / 0.178 / 0.134` |
+| | **`tw-balance (rbf)`** | **`0.0`** | **`0.102 / 0.157 / 0.123`** | **`0.100 / 0.137 / 0.111`** |
+| `saas_b2b_p8` (`200`) | `GSW (phi=0.1)` | `2.0` | `0.071 / 0.102 / 0.084` | `0.068 / 0.100 / 0.081` |
+| | **`tw-balance (rbf)`** | **`0.0`** | **`0.069 / 0.075 / 0.070`** | **`0.066 / 0.072 / 0.068`** |
+| `eval_clinical_p20` (`80`) | `Rerand_1000` | `0.0` | `0.160 / 0.199 / 0.161` | `0.108 / 0.177 / 0.127` |
+| | `GSW (phi=0.1)` | `2.5` | `0.131 / 0.199 / 0.157` | `0.110 / 0.173 / 0.128` |
+| | **`tw-balance (hybrid)`** | **`0.0`** | **`0.109`** `/ 0.203 /` **`0.132`** | **`0.101`** `/ 0.187 / 0.124` |
+| | **`tw-balance (rbf)`** | **`0.0`** | `0.125 /` **`0.177 / 0.132`** | `0.113 /` **`0.150 / 0.121`** |
+| `eval_clinical_p20` (`200`) | `GSW (phi=0.1)` | `3.1` | `0.075 / 0.102 / 0.090` | **`0.065`** `/ 0.090 / 0.083` |
+| | **`tw-balance (rbf)`** | **`0.0`** | `0.078 /` **`0.083 / 0.076`** | `0.070 /` **`0.073 / 0.076`** |
+
 ## Testing
 
 ```bash

@@ -14,4 +14,7 @@ src/tw_balance/
   cli.py                     CSV command-line interface
 tests/
   test_tw_balance.py         end-to-end verification suite (runs under `python -W error`)
+benchmarks/
+  bench_gsw_and_cuped.py     head-to-head vs Gram-Schmidt Walk + Lin (2013) & Ridge-CUPED
+  results_gsw_and_cuped.json committed benchmark output
 ```

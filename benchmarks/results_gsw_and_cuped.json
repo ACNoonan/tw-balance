@@ -1,0 +1,585 @@
+{
+  "gate2_controls": {
+    "woodbury_gsw_exact_err_lt_1e11": true,
+    "lin2013_noiseless_exact": true,
+    "all_passed": true
+  },
+  "results": [
+    {
+      "regime": "saas_b2b_p8",
+      "n": 80,
+      "methods": {
+        "Random_50_50": {
+          "mean_abs_arm_diff": 0.0,
+          "mean_d_mahal": 0.6141,
+          "mean_mmd2": 0.019889,
+          "ms_per_draw": 0.004,
+          "outcomes": {
+            "linear": {
+              "rmse_dim": 0.2271,
+              "rmse_lin": 0.1094,
+              "rmse_ridge": 0.1076
+            },
+            "nonlinear": {
+              "rmse_dim": 0.2277,
+              "rmse_lin": 0.194,
+              "rmse_ridge": 0.1831
+            },
+            "whale_skew": {
+              "rmse_dim": 0.222,
+              "rmse_lin": 0.1365,
+              "rmse_ridge": 0.1304
+            }
+          }
+        },
+        "Rerand_1000": {
+          "mean_abs_arm_diff": 0.0,
+          "mean_d_mahal": 0.2012,
+          "mean_mmd2": 0.005322,
+          "ms_per_draw": 3.903,
+          "outcomes": {
+            "linear": {
+              "rmse_dim": 0.1252,
+              "rmse_lin": 0.1087,
+              "rmse_ridge": 0.1082
+            },
+            "nonlinear": {
+              "rmse_dim": 0.1932,
+              "rmse_lin": 0.1883,
+              "rmse_ridge": 0.187
+            },
+            "whale_skew": {
+              "rmse_dim": 0.1461,
+              "rmse_lin": 0.1315,
+              "rmse_ridge": 0.1312
+            }
+          }
+        },
+        "GSW_phi05": {
+          "mean_abs_arm_diff": 4.05,
+          "mean_d_mahal": 0.4288,
+          "mean_mmd2": 0.007843,
+          "ms_per_draw": 11.676,
+          "outcomes": {
+            "linear": {
+              "rmse_dim": 0.139,
+              "rmse_lin": 0.1112,
+              "rmse_ridge": 0.1097
+            },
+            "nonlinear": {
+              "rmse_dim": 0.1893,
+              "rmse_lin": 0.1731,
+              "rmse_ridge": 0.1677
+            },
+            "whale_skew": {
+              "rmse_dim": 0.1691,
+              "rmse_lin": 0.1366,
+              "rmse_ridge": 0.1331
+            }
+          }
+        },
+        "GSW_phi01": {
+          "mean_abs_arm_diff": 1.84,
+          "mean_d_mahal": 0.2473,
+          "mean_mmd2": 0.004835,
+          "ms_per_draw": 9.57,
+          "outcomes": {
+            "linear": {
+              "rmse_dim": 0.1196,
+              "rmse_lin": 0.1108,
+              "rmse_ridge": 0.1113
+            },
+            "nonlinear": {
+              "rmse_dim": 0.1838,
+              "rmse_lin": 0.1819,
+              "rmse_ridge": 0.1784
+            },
+            "whale_skew": {
+              "rmse_dim": 0.1448,
+              "rmse_lin": 0.1352,
+              "rmse_ridge": 0.1341
+            }
+          }
+        },
+        "TW_Hyb": {
+          "mean_abs_arm_diff": 0.0,
+          "mean_d_mahal": 0.0679,
+          "mean_mmd2": 0.001999,
+          "ms_per_draw": 2.66,
+          "outcomes": {
+            "linear": {
+              "rmse_dim": 0.1071,
+              "rmse_lin": 0.1039,
+              "rmse_ridge": 0.1039
+            },
+            "nonlinear": {
+              "rmse_dim": 0.1861,
+              "rmse_lin": 0.1779,
+              "rmse_ridge": 0.1757
+            },
+            "whale_skew": {
+              "rmse_dim": 0.1309,
+              "rmse_lin": 0.1268,
+              "rmse_ridge": 0.1264
+            }
+          }
+        },
+        "TW_RBF": {
+          "mean_abs_arm_diff": 0.0,
+          "mean_d_mahal": 0.1378,
+          "mean_mmd2": 0.001037,
+          "ms_per_draw": 2.898,
+          "outcomes": {
+            "linear": {
+              "rmse_dim": 0.1021,
+              "rmse_lin": 0.1008,
+              "rmse_ridge": 0.1004
+            },
+            "nonlinear": {
+              "rmse_dim": 0.157,
+              "rmse_lin": 0.1399,
+              "rmse_ridge": 0.1365
+            },
+            "whale_skew": {
+              "rmse_dim": 0.1229,
+              "rmse_lin": 0.1116,
+              "rmse_ridge": 0.1108
+            }
+          }
+        }
+      }
+    },
+    {
+      "regime": "saas_b2b_p8",
+      "n": 200,
+      "methods": {
+        "Random_50_50": {
+          "mean_abs_arm_diff": 0.0,
+          "mean_d_mahal": 0.3764,
+          "mean_mmd2": 0.007911,
+          "ms_per_draw": 0.006,
+          "outcomes": {
+            "linear": {
+              "rmse_dim": 0.1478,
+              "rmse_lin": 0.0698,
+              "rmse_ridge": 0.0697
+            },
+            "nonlinear": {
+              "rmse_dim": 0.138,
+              "rmse_lin": 0.0958,
+              "rmse_ridge": 0.0935
+            },
+            "whale_skew": {
+              "rmse_dim": 0.1387,
+              "rmse_lin": 0.0797,
+              "rmse_ridge": 0.0789
+            }
+          }
+        },
+        "Rerand_1000": {
+          "mean_abs_arm_diff": 0.0,
+          "mean_d_mahal": 0.1246,
+          "mean_mmd2": 0.002326,
+          "ms_per_draw": 6.733,
+          "outcomes": {
+            "linear": {
+              "rmse_dim": 0.0807,
+              "rmse_lin": 0.0682,
+              "rmse_ridge": 0.0682
+            },
+            "nonlinear": {
+              "rmse_dim": 0.1055,
+              "rmse_lin": 0.1031,
+              "rmse_ridge": 0.1029
+            },
+            "whale_skew": {
+              "rmse_dim": 0.0856,
+              "rmse_lin": 0.0794,
+              "rmse_ridge": 0.0794
+            }
+          }
+        },
+        "GSW_phi05": {
+          "mean_abs_arm_diff": 4.48,
+          "mean_d_mahal": 0.2204,
+          "mean_mmd2": 0.002853,
+          "ms_per_draw": 28.581,
+          "outcomes": {
+            "linear": {
+              "rmse_dim": 0.0804,
+              "rmse_lin": 0.0681,
+              "rmse_ridge": 0.0679
+            },
+            "nonlinear": {
+              "rmse_dim": 0.11,
+              "rmse_lin": 0.1044,
+              "rmse_ridge": 0.1036
+            },
+            "whale_skew": {
+              "rmse_dim": 0.0887,
+              "rmse_lin": 0.0788,
+              "rmse_ridge": 0.0785
+            }
+          }
+        },
+        "GSW_phi01": {
+          "mean_abs_arm_diff": 1.98,
+          "mean_d_mahal": 0.1086,
+          "mean_mmd2": 0.001937,
+          "ms_per_draw": 26.723,
+          "outcomes": {
+            "linear": {
+              "rmse_dim": 0.0714,
+              "rmse_lin": 0.0678,
+              "rmse_ridge": 0.0677
+            },
+            "nonlinear": {
+              "rmse_dim": 0.1017,
+              "rmse_lin": 0.1002,
+              "rmse_ridge": 0.1
+            },
+            "whale_skew": {
+              "rmse_dim": 0.0843,
+              "rmse_lin": 0.081,
+              "rmse_ridge": 0.081
+            }
+          }
+        },
+        "TW_Hyb": {
+          "mean_abs_arm_diff": 0.0,
+          "mean_d_mahal": 0.0309,
+          "mean_mmd2": 0.00047,
+          "ms_per_draw": 3.573,
+          "outcomes": {
+            "linear": {
+              "rmse_dim": 0.0696,
+              "rmse_lin": 0.0673,
+              "rmse_ridge": 0.0673
+            },
+            "nonlinear": {
+              "rmse_dim": 0.0837,
+              "rmse_lin": 0.0817,
+              "rmse_ridge": 0.0816
+            },
+            "whale_skew": {
+              "rmse_dim": 0.0711,
+              "rmse_lin": 0.0706,
+              "rmse_ridge": 0.0706
+            }
+          }
+        },
+        "TW_RBF": {
+          "mean_abs_arm_diff": 0.0,
+          "mean_d_mahal": 0.0613,
+          "mean_mmd2": 0.000262,
+          "ms_per_draw": 3.66,
+          "outcomes": {
+            "linear": {
+              "rmse_dim": 0.0686,
+              "rmse_lin": 0.0657,
+              "rmse_ridge": 0.0658
+            },
+            "nonlinear": {
+              "rmse_dim": 0.0753,
+              "rmse_lin": 0.072,
+              "rmse_ridge": 0.0719
+            },
+            "whale_skew": {
+              "rmse_dim": 0.0696,
+              "rmse_lin": 0.0683,
+              "rmse_ridge": 0.0682
+            }
+          }
+        }
+      }
+    },
+    {
+      "regime": "eval_clinical_p20",
+      "n": 80,
+      "methods": {
+        "Random_50_50": {
+          "mean_abs_arm_diff": 0.0,
+          "mean_d_mahal": 0.9881,
+          "mean_mmd2": 0.020169,
+          "ms_per_draw": 0.004,
+          "outcomes": {
+            "linear": {
+              "rmse_dim": 0.2221,
+              "rmse_lin": 0.1361,
+              "rmse_ridge": 0.1207
+            },
+            "nonlinear": {
+              "rmse_dim": 0.2263,
+              "rmse_lin": 0.2072,
+              "rmse_ridge": 0.1742
+            },
+            "whale_skew": {
+              "rmse_dim": 0.2244,
+              "rmse_lin": 0.1625,
+              "rmse_ridge": 0.143
+            }
+          }
+        },
+        "Rerand_1000": {
+          "mean_abs_arm_diff": 0.0,
+          "mean_d_mahal": 0.5598,
+          "mean_mmd2": 0.009741,
+          "ms_per_draw": 3.184,
+          "outcomes": {
+            "linear": {
+              "rmse_dim": 0.1597,
+              "rmse_lin": 0.1108,
+              "rmse_ridge": 0.108
+            },
+            "nonlinear": {
+              "rmse_dim": 0.1986,
+              "rmse_lin": 0.185,
+              "rmse_ridge": 0.1768
+            },
+            "whale_skew": {
+              "rmse_dim": 0.1609,
+              "rmse_lin": 0.1318,
+              "rmse_ridge": 0.127
+            }
+          }
+        },
+        "GSW_phi05": {
+          "mean_abs_arm_diff": 4.78,
+          "mean_d_mahal": 0.8568,
+          "mean_mmd2": 0.010877,
+          "ms_per_draw": 10.056,
+          "outcomes": {
+            "linear": {
+              "rmse_dim": 0.1575,
+              "rmse_lin": 0.1255,
+              "rmse_ridge": 0.1138
+            },
+            "nonlinear": {
+              "rmse_dim": 0.2102,
+              "rmse_lin": 0.1978,
+              "rmse_ridge": 0.174
+            },
+            "whale_skew": {
+              "rmse_dim": 0.1852,
+              "rmse_lin": 0.1485,
+              "rmse_ridge": 0.1341
+            }
+          }
+        },
+        "GSW_phi01": {
+          "mean_abs_arm_diff": 2.45,
+          "mean_d_mahal": 0.6005,
+          "mean_mmd2": 0.007086,
+          "ms_per_draw": 14.332,
+          "outcomes": {
+            "linear": {
+              "rmse_dim": 0.1311,
+              "rmse_lin": 0.1163,
+              "rmse_ridge": 0.1095
+            },
+            "nonlinear": {
+              "rmse_dim": 0.1987,
+              "rmse_lin": 0.1855,
+              "rmse_ridge": 0.1726
+            },
+            "whale_skew": {
+              "rmse_dim": 0.1569,
+              "rmse_lin": 0.1362,
+              "rmse_ridge": 0.1275
+            }
+          }
+        },
+        "TW_Hyb": {
+          "mean_abs_arm_diff": 0.0,
+          "mean_d_mahal": 0.2099,
+          "mean_mmd2": 0.003978,
+          "ms_per_draw": 2.402,
+          "outcomes": {
+            "linear": {
+              "rmse_dim": 0.1091,
+              "rmse_lin": 0.1015,
+              "rmse_ridge": 0.1009
+            },
+            "nonlinear": {
+              "rmse_dim": 0.2028,
+              "rmse_lin": 0.1912,
+              "rmse_ridge": 0.1874
+            },
+            "whale_skew": {
+              "rmse_dim": 0.1318,
+              "rmse_lin": 0.1246,
+              "rmse_ridge": 0.1245
+            }
+          }
+        },
+        "TW_RBF": {
+          "mean_abs_arm_diff": 0.0,
+          "mean_d_mahal": 0.4005,
+          "mean_mmd2": 0.002686,
+          "ms_per_draw": 2.531,
+          "outcomes": {
+            "linear": {
+              "rmse_dim": 0.1252,
+              "rmse_lin": 0.1143,
+              "rmse_ridge": 0.1131
+            },
+            "nonlinear": {
+              "rmse_dim": 0.1772,
+              "rmse_lin": 0.1582,
+              "rmse_ridge": 0.1499
+            },
+            "whale_skew": {
+              "rmse_dim": 0.1316,
+              "rmse_lin": 0.1253,
+              "rmse_ridge": 0.1207
+            }
+          }
+        }
+      }
+    },
+    {
+      "regime": "eval_clinical_p20",
+      "n": 200,
+      "methods": {
+        "Random_50_50": {
+          "mean_abs_arm_diff": 0.0,
+          "mean_d_mahal": 0.6328,
+          "mean_mmd2": 0.008356,
+          "ms_per_draw": 0.005,
+          "outcomes": {
+            "linear": {
+              "rmse_dim": 0.1391,
+              "rmse_lin": 0.0723,
+              "rmse_ridge": 0.0708
+            },
+            "nonlinear": {
+              "rmse_dim": 0.1413,
+              "rmse_lin": 0.1027,
+              "rmse_ridge": 0.0902
+            },
+            "whale_skew": {
+              "rmse_dim": 0.1386,
+              "rmse_lin": 0.088,
+              "rmse_ridge": 0.0842
+            }
+          }
+        },
+        "Rerand_1000": {
+          "mean_abs_arm_diff": 0.0,
+          "mean_d_mahal": 0.3429,
+          "mean_mmd2": 0.003869,
+          "ms_per_draw": 15.227,
+          "outcomes": {
+            "linear": {
+              "rmse_dim": 0.0949,
+              "rmse_lin": 0.0678,
+              "rmse_ridge": 0.0672
+            },
+            "nonlinear": {
+              "rmse_dim": 0.1108,
+              "rmse_lin": 0.0932,
+              "rmse_ridge": 0.089
+            },
+            "whale_skew": {
+              "rmse_dim": 0.1008,
+              "rmse_lin": 0.0802,
+              "rmse_ridge": 0.0786
+            }
+          }
+        },
+        "GSW_phi05": {
+          "mean_abs_arm_diff": 6.93,
+          "mean_d_mahal": 0.4881,
+          "mean_mmd2": 0.004007,
+          "ms_per_draw": 57.513,
+          "outcomes": {
+            "linear": {
+              "rmse_dim": 0.0976,
+              "rmse_lin": 0.0689,
+              "rmse_ridge": 0.0677
+            },
+            "nonlinear": {
+              "rmse_dim": 0.1263,
+              "rmse_lin": 0.1003,
+              "rmse_ridge": 0.0927
+            },
+            "whale_skew": {
+              "rmse_dim": 0.1052,
+              "rmse_lin": 0.0841,
+              "rmse_ridge": 0.0821
+            }
+          }
+        },
+        "GSW_phi01": {
+          "mean_abs_arm_diff": 3.1,
+          "mean_d_mahal": 0.2974,
+          "mean_mmd2": 0.002624,
+          "ms_per_draw": 61.057,
+          "outcomes": {
+            "linear": {
+              "rmse_dim": 0.0749,
+              "rmse_lin": 0.0653,
+              "rmse_ridge": 0.0647
+            },
+            "nonlinear": {
+              "rmse_dim": 0.1025,
+              "rmse_lin": 0.0935,
+              "rmse_ridge": 0.0898
+            },
+            "whale_skew": {
+              "rmse_dim": 0.0903,
+              "rmse_lin": 0.085,
+              "rmse_ridge": 0.0833
+            }
+          }
+        },
+        "TW_Hyb": {
+          "mean_abs_arm_diff": 0.0,
+          "mean_d_mahal": 0.0725,
+          "mean_mmd2": 0.001211,
+          "ms_per_draw": 10.467,
+          "outcomes": {
+            "linear": {
+              "rmse_dim": 0.0677,
+              "rmse_lin": 0.0661,
+              "rmse_ridge": 0.066
+            },
+            "nonlinear": {
+              "rmse_dim": 0.0889,
+              "rmse_lin": 0.0856,
+              "rmse_ridge": 0.0847
+            },
+            "whale_skew": {
+              "rmse_dim": 0.0739,
+              "rmse_lin": 0.0759,
+              "rmse_ridge": 0.0753
+            }
+          }
+        },
+        "TW_RBF": {
+          "mean_abs_arm_diff": 0.0,
+          "mean_d_mahal": 0.1498,
+          "mean_mmd2": 0.000708,
+          "ms_per_draw": 11.596,
+          "outcomes": {
+            "linear": {
+              "rmse_dim": 0.078,
+              "rmse_lin": 0.0699,
+              "rmse_ridge": 0.0699
+            },
+            "nonlinear": {
+              "rmse_dim": 0.0826,
+              "rmse_lin": 0.0744,
+              "rmse_ridge": 0.0735
+            },
+            "whale_skew": {
+              "rmse_dim": 0.0761,
+              "rmse_lin": 0.0772,
+              "rmse_ridge": 0.0757
+            }
+          }
+        }
+      }
+    }
+  ]
+}
