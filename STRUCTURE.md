@@ -3,7 +3,7 @@
 **Kind: artifact.** Standalone Python library (`numpy` + `scipy` only) implementing balanced A/B (50/50, unequal holdouts, and `2^k`-arm) covariate matching via Bisection SDP + Top-Waterfill rounding, exact covariate-adjusted Fisher randomization inference, and spectral robustness control.
 
 ```
-pyproject.toml                          PEP 621 package metadata & `tw-balance` CLI entrypoint (v0.3.0)
+pyproject.toml                          PEP 621 package metadata & `tw-balance` CLI entrypoint (v0.3.1)
 README.md                               API docs, CLI usage, and full benchmark suite summaries
 STRUCTURE.md                            this file
 LICENSE                                 MIT license
@@ -13,7 +13,7 @@ src/tw_balance/
   inference.py                          randomization_pool (+ max_eig_cov), studentized/Ridge-CUPED fisher_test, fisher_ci
   cli.py                                CSV CLI (--treat-frac, --robustness, --strata-col, --weights, --impute, --arms, --solver)
 tests/
-  test_tw_balance.py                    10-group verification suite (runs under `python -W error`)
+  test_tw_balance.py                    13-group verification suite (runs under `python -W error`)
 benchmarks/
   bench_gsw_and_cuped.py                head-to-head vs Gram-Schmidt Walk + Lin (2013) & Ridge-CUPED
   results_gsw_and_cuped.json            committed GSW + CUPED benchmark output

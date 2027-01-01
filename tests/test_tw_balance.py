@@ -544,4 +544,4 @@ if __name__ == "__main__":
     test_sdp_convergence_and_spectral_determinism()
     test_fisher_validation_and_rand_se_invariance()
     test_cli_negative_id_col_and_headerless_guard()
-    print("[tw-balance v0.3.0] ALL 13 TEST GROUPS PASSED (0 warnings, 0 failures).")
+    print("[tw-balance v0.3.1] ALL 13 TEST GROUPS PASSED (0 warnings, 0 failures).")
