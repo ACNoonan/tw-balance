@@ -56,7 +56,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("input_csv", type=Path, help="Input CSV with numeric covariate columns")
     parser.add_argument("--mode", choices=["hybrid", "rbf", "mahal"], default="hybrid")
+    parser.add_argument("--treat-frac", type=float, default=0.5, help="Treatment fraction in (0, 1), e.g. 0.5 or 0.2")
     parser.add_argument("--solver", choices=["sdp", "swap"], default="sdp", help="Optimization solver")
+    parser.add_argument("--robustness", type=float, default=0.0, help="Spectral robustness knob in [0, 1]")
     parser.add_argument("--arms", type=int, default=2, help="Number of balanced arms (power of 2: 2, 4, 8)")
     parser.add_argument("--draws", type=int, default=8, help="Number of randomized rounding draws")
     parser.add_argument("--polish-passes", type=int, default=25, help="Max 1-swap polish passes")
@@ -78,10 +80,12 @@ def main(argv: list[str] | None = None) -> int:
         res = balance_split(
             X,
             mode=args.mode,
+            treat_frac=args.treat_frac,
             n_draws=args.draws,
             polish=not args.no_polish,
             polish_passes=args.polish_passes,
             solver=args.solver,
+            robustness=args.robustness,
             weights=weights,
             impute=args.impute,
             strata=strata,
@@ -90,10 +94,14 @@ def main(argv: list[str] | None = None) -> int:
         labels = ["T" if v > 0 else "C" for v in res.x]
         summary = {
             "n": len(ids),
+            "n_treat": int(np.sum(res.mask_treat)),
+            "n_control": int(np.sum(res.mask_control)),
             "p": int(X.shape[1]),
             "arms": 2,
+            "treat_frac": args.treat_frac,
             "mode": res.mode,
             "solver": args.solver,
+            "robustness": args.robustness,
             "d_mahal": round(res.metrics.d_mahal, 6),
             "l2_imbal": round(res.metrics.l2_imbal, 6),
             "max_smd": round(res.metrics.max_smd, 6),

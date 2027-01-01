@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass
+from fractions import Fraction
 
 import numpy as np
 from scipy.special import ndtri
@@ -182,10 +183,150 @@ def _build_kernel_bundle(Z: np.ndarray, col_weights: np.ndarray | None = None) -
         "inv_cov": inv_cov,
         "Zw": Zw,
         "K_rbf": K_rbf,
+        "G_mah": G_mah,
         "W_rbf": W_rbf,
         "W_mah": W_mah,
         "W_hyb": W_hyb,
     }
+
+
+def _select_psd_kernel(bundle: dict[str, np.ndarray], mode: str) -> np.ndarray:
+    """PSD kernel matrix Q such that w^T Q w measures exact imbalance for unequal treat_frac."""
+    K_rbf = bundle["K_rbf"]
+    G_mah = bundle["G_mah"]
+    if mode == "rbf":
+        return K_rbf
+    if mode == "mahal":
+        return G_mah
+    if mode == "hybrid":
+        n = K_rbf.shape[0]
+        s_rbf = max(1e-12, float((np.trace(K_rbf) - K_rbf.sum() / n) / max(1, n - 1)))
+        s_mah = max(1e-12, float((np.trace(G_mah) - G_mah.sum() / n) / max(1, n - 1)))
+        return 0.5 * (K_rbf / s_rbf) + 0.5 * (G_mah / s_mah)
+    raise ValueError(f"Unknown mode '{mode}' (expected 'hybrid', 'rbf', or 'mahal')")
+
+
+def _resolve_target_counts(n: int, treat_frac: float) -> tuple[int, int]:
+    """Validate `treat_frac in (0, 1)` and return exact `(n_T, n_C)` with `2 <= n_T <= n - 2`."""
+    if not np.isfinite(treat_frac) or not (0.0 < treat_frac < 1.0):
+        raise ValueError(f"treat_frac must be strictly in (0, 1), got {treat_frac}")
+    n_t = int(round(float(treat_frac) * n))
+    n_c = n - n_t
+    if n_t < 2 or n_c < 2:
+        raise ValueError(f"treat_frac={treat_frac} with n={n} yields arm sizes ({n_t}, {n_c}); need >= 2 per arm")
+    return n_t, n_c
+
+
+def _apply_psd_jitter(M: np.ndarray, robustness: float, rng: np.random.Generator, *, zero_diag: bool) -> np.ndarray:
+    """Add per-draw random PSD jitter scaled by `robustness` to bound worst-case Cov(x) eigenvalues."""
+    if robustness <= 0.0:
+        return M
+    n = M.shape[0]
+    rank_j = min(16, n)
+    G = rng.standard_normal((n, rank_j))
+    J = (G @ G.T) / float(rank_j)
+    if zero_diag:
+        np.fill_diagonal(J, 0.0)
+    off = ~np.eye(n, dtype=bool)
+    scale = max(1e-12, float(np.std(M[off])))
+    return M + (2.5 * robustness * scale) * J
+
+
+def _balanced_k_partition_swap(
+    Q: np.ndarray,
+    sizes: list[int],
+    rng: np.random.Generator,
+    max_passes: int = 20,
+) -> np.ndarray:
+    """
+    Partition `n` units into `K` mutually balanced blocks of exact `sizes` minimizing
+    the total within-block kernel energy `sum_k (1 / mean_s^2) 1_k^T Q 1_k`.
+    """
+    n = Q.shape[0]
+    K = len(sizes)
+    labels = np.concatenate([np.full(s, k, dtype=np.int64) for k, s in enumerate(sizes)])
+    rng.shuffle(labels)
+    inv_s2 = (float(K) / float(n)) ** 2
+    S = np.zeros((n, K), dtype=np.float64)
+    for k in range(K):
+        S[:, k] = Q[:, labels == k].sum(axis=1)
+    diagQ = np.diag(Q)
+
+    for _ in range(max_passes):
+        improved = False
+        pairs = [(a, b) for a in range(K) for b in range(a + 1, K)]
+        rng.shuffle(pairs)
+        for a, b in pairs:
+            idx_a = np.where(labels == a)[0]
+            idx_b = np.where(labels == b)[0]
+            d_ij = diagQ[idx_a, None] + diagQ[None, idx_b] - 2.0 * Q[np.ix_(idx_a, idx_b)]
+            delta_a = inv_s2 * (2.0 * (S[idx_b, a][None, :] - S[idx_a, a][:, None]) + d_ij)
+            delta_b = inv_s2 * (2.0 * (S[idx_a, b][:, None] - S[idx_b, b][None, :]) + d_ij)
+            gain = -(delta_a + delta_b)
+            flat = int(np.argmax(gain))
+            if float(gain.flat[flat]) <= 1e-12:
+                continue
+            pa, pb = divmod(flat, len(idx_b))
+            i, j = int(idx_a[pa]), int(idx_b[pb])
+            labels[i], labels[j] = b, a
+            diff_col = Q[:, j] - Q[:, i]
+            S[:, a] += diff_col
+            S[:, b] -= diff_col
+            improved = True
+        if not improved:
+            break
+    return labels
+
+
+def _draw_unequal_split(
+    Q: np.ndarray,
+    n_t: int,
+    rng: np.random.Generator,
+    *,
+    polish: bool = True,
+    polish_passes: int = 25,
+    robustness: float = 0.0,
+) -> np.ndarray:
+    """
+    Draw an exact `(n_t, n - n_t)` unequal split via symmetric `K`-block balanced partitioning
+    plus uniform block selection, preserving exact uniform inclusion probability `P(i in T) = n_t / n`.
+    """
+    n = Q.shape[0]
+    n_c = n - n_t
+    if robustness >= 1.0 - 1e-12 or not polish:
+        x = np.array([1.0] * n_t + [-1.0] * n_c, dtype=np.float64)
+        rng.shuffle(x)
+        return x
+
+    flip = n_t > n_c
+    n_min = min(n_t, n_c)
+    frac = Fraction(n_min, n).limit_denominator(10)
+    K = max(2, frac.denominator)
+    m = max(1, frac.numerator)
+    if n // K < 2:
+        K = max(2, n // 2)
+        m = max(1, min(K - 1, int(round(n_min * K / float(n)))))
+
+    q_b, rem = divmod(n, K)
+    sizes = [q_b + 1] * rem + [q_b] * (K - rem)
+    rng.shuffle(sizes)
+
+    eff_passes = max(2, int(round(polish_passes * (1.0 - 0.65 * robustness)))) if robustness > 0.0 else min(polish_passes, 20)
+    Q_use = _apply_psd_jitter(Q, robustness, rng, zero_diag=False)
+    labels = _balanced_k_partition_swap(Q_use, sizes, rng, max_passes=eff_passes)
+
+    chosen = set(rng.choice(K, size=m, replace=False).tolist())
+    mask = np.isin(labels, list(chosen))
+    cur = int(np.sum(mask))
+    if cur < n_min:
+        add_idx = rng.choice(np.where(~mask)[0], size=n_min - cur, replace=False)
+        mask[add_idx] = True
+    elif cur > n_min:
+        drop_idx = rng.choice(np.where(mask)[0], size=cur - n_min, replace=False)
+        mask[drop_idx] = False
+
+    x = np.where(mask, 1.0, -1.0)
+    return -x if flip else x
 
 
 def _select_weight_matrix(bundle: dict[str, np.ndarray], mode: str) -> np.ndarray:
@@ -202,6 +343,7 @@ def balance_metrics(
     X: np.ndarray,
     x: np.ndarray,
     *,
+    treat_frac: float = 0.5,
     weights: np.ndarray | None = None,
     impute: str | None = None,
     _bundle: dict[str, np.ndarray] | None = None,
@@ -214,10 +356,18 @@ def balance_metrics(
         raise ValueError(f"x must have shape ({n},), got {xv.shape}")
     if not np.all((xv == 1.0) | (xv == -1.0)):
         raise ValueError("x entries must be strictly in {-1, +1}")
-    allowed_imbal = n % 2
-    imbal = abs(int(round(float(np.sum(xv)))))
-    if imbal != allowed_imbal:
-        raise ValueError(f"x must be strictly balanced (|sum| == {allowed_imbal}), got sum={int(round(float(np.sum(xv))))}")
+    n_t_obs = int(np.sum(xv > 0))
+    if abs(treat_frac - 0.5) < 1e-12:
+        allowed_imbal = n % 2
+        imbal = abs(int(round(float(np.sum(xv)))))
+        if imbal != allowed_imbal:
+            raise ValueError(
+                f"x must be strictly balanced (|sum| == {allowed_imbal}), got sum={int(round(float(np.sum(xv))))}"
+            )
+    else:
+        n_t_exp, _ = _resolve_target_counts(n, treat_frac)
+        if n_t_obs != n_t_exp:
+            raise ValueError(f"x has {n_t_obs} treated units, expected {n_t_exp} for treat_frac={treat_frac}")
 
     mt = xv > 0
     mc = xv < 0
@@ -393,20 +543,31 @@ def _draw_one_split(
     *,
     polish_passes: int = 25,
     solver: str = "sdp",
+    robustness: float = 0.0,
 ) -> np.ndarray:
     n = W.shape[0]
+    if not np.isfinite(robustness) or not (0.0 <= robustness <= 1.0):
+        raise ValueError(f"robustness must be in [0.0, 1.0], got {robustness}")
+    if robustness >= 1.0 - 1e-12:
+        base = np.array([1.0] * (n // 2) + [-1.0] * (n // 2), dtype=np.float64)
+        rng.shuffle(base)
+        return base
+
+    W_use = _apply_psd_jitter(W, robustness, rng, zero_diag=True) if robustness > 0.0 else W
+    eff_passes = max(3, int(round(polish_passes * (1.0 - 0.65 * robustness)))) if robustness > 0.0 else polish_passes
+
     if solver == "swap":
         base = np.array([1.0] * (n // 2) + [-1.0] * (n // 2), dtype=np.float64)
         best_c = -1e30
         best_x = base
         for _ in range(max(1, n_draws)):
             cand = rng.permutation(base)
-            c = _cut_value(W, cand)
+            c = _cut_value(W_use, cand)
             if c > best_c:
                 best_c = c
                 best_x = cand
         if polish:
-            best_x = _local_1swap_polish(W, best_x, max_passes=polish_passes)
+            best_x = _local_1swap_polish(W_use, best_x, max_passes=eff_passes)
         if rng.random() < 0.5:
             best_x = -best_x
         return best_x
@@ -415,18 +576,25 @@ def _draw_one_split(
         raise ValueError(f"Unknown solver '{solver}' (expected 'sdp' or 'swap')")
 
     _, rank = V.shape
+    V_use = V
+    if robustness > 0.0:
+        V_use = V + (1.2 * robustness) * rng.standard_normal(V.shape)
+        V_use = V_use - V_use.mean(axis=0, keepdims=True)
+        vn = np.linalg.norm(V_use, axis=1, keepdims=True)
+        V_use = V_use / np.where(vn > 1e-12, vn, 1.0)
+
     best_c = -1.0
     best_x = np.ones(n, dtype=np.float64)
     for _ in range(max(1, n_draws)):
         s = int(rng.integers(0, n))
-        u0 = V[s].copy()
+        u0 = V_use[s].copy()
         u0 /= max(1e-12, float(np.linalg.norm(u0)))
-        mu = V @ u0
+        mu = V_use @ u0
         mu = mu - float(np.mean(mu))
         max_abs = float(np.max(np.abs(mu)))
         if max_abs > 1.0:
             mu = mu / max_abs
-        W_res = V - np.outer(mu, u0)
+        W_res = V_use - np.outer(mu, u0)
         res_norms = np.linalg.norm(W_res, axis=1, keepdims=True)
         W_unit = np.where(res_norms > 1e-10, W_res / np.where(res_norms > 1e-10, res_norms, 1.0), 0.0)
 
@@ -439,14 +607,14 @@ def _draw_one_split(
         x = np.where(proj >= tau, 1.0, -1.0)
         x[r_bias >= 1.0 - 1e-10] = 1.0
         x[r_bias <= -1.0 + 1e-10] = -1.0
-        x = _greedy_rebalance(W, x)
-        c = _cut_value(W, x)
+        x = _greedy_rebalance(W_use, x)
+        c = _cut_value(W_use, x)
         if c > best_c:
             best_c = c
             best_x = x
 
     if polish:
-        best_x = _local_1swap_polish(W, best_x, max_passes=polish_passes)
+        best_x = _local_1swap_polish(W_use, best_x, max_passes=eff_passes)
     # Global sign flip guarantees exact E[x_i] == 0 for every unit
     if rng.random() < 0.5:
         best_x = -best_x
@@ -485,6 +653,7 @@ def _draw_from_block(
     polish: bool,
     polish_passes: int,
     solver: str,
+    robustness: float = 0.0,
 ) -> np.ndarray:
     x_full = _draw_one_split(
         W,
@@ -494,6 +663,7 @@ def _draw_from_block(
         polish=polish,
         polish_passes=polish_passes,
         solver=solver,
+        robustness=robustness,
     )
     return x_full[:-1] if is_odd else x_full
 
@@ -502,10 +672,7 @@ def _parse_strata(strata: np.ndarray, n: int) -> list[np.ndarray]:
     st = np.asarray(strata)
     if st.shape != (n,):
         raise ValueError(f"strata must have shape ({n},), got {st.shape}")
-    _, first_idx = np.unique(st, return_index=True)
-    # Preserve deterministic sorted unique label order
     labels = np.unique(st)
-    _ = first_idx
     return [np.where(st == lbl)[0] for lbl in labels]
 
 
@@ -517,9 +684,10 @@ def _draw_stratified_split(
     polish: bool,
     polish_passes: int,
     solver: str,
+    robustness: float = 0.0,
 ) -> np.ndarray:
     """
-    Draw one stratified balanced split.
+    Draw one stratified balanced 50/50 split.
     Odd-sized strata have exact |sum(x_s)| == 1; their majority signs are balanced across
     all odd strata so global |sum(x)| == n % 2 while keeping exact E[x_i] == 0.
     """
@@ -539,9 +707,10 @@ def _draw_stratified_split(
             odd_blocks.append((idx, perm))
         else:
             assert W is not None
-            x_b = _draw_from_block(W, V, is_odd, rng, n_draws, polish, polish_passes, solver)
+            x_b = _draw_from_block(
+                W, V, is_odd, rng, n_draws, polish, polish_passes, solver, robustness=robustness
+            )
             if is_odd:
-                # Orient majority sign to +1 temporarily; balanced across odd blocks below
                 if float(np.sum(x_b)) < 0.0:
                     x_b = -x_b
                 odd_blocks.append((idx, x_b))
@@ -561,23 +730,72 @@ def _draw_stratified_split(
     return x_out
 
 
+def _allocate_strata_treat_counts(groups: list[np.ndarray], n_t_total: int, rng: np.random.Generator) -> list[int]:
+    """Apportion `n_t_total` treated units across strata via largest-remainder with random tie-break."""
+    n = sum(len(g) for g in groups)
+    exact = [len(g) * (n_t_total / float(n)) for g in groups]
+    base = [int(np.floor(v)) for v in exact]
+    rem = n_t_total - sum(base)
+    if rem > 0:
+        fracs = np.array([e - b for e, b in zip(exact, base)], dtype=np.float64)
+        # Random tie-breaking preserves exact marginal symmetry across identical-size strata
+        jitter = rng.uniform(0.0, 1e-9, size=len(groups))
+        order = np.argsort(-(fracs + jitter))
+        for idx in order[:rem]:
+            base[int(idx)] += 1
+    return base
+
+
+def _draw_stratified_unequal_split(
+    strata_kernels: list[tuple[np.ndarray, np.ndarray | None]],
+    n: int,
+    n_t_total: int,
+    rng: np.random.Generator,
+    polish: bool,
+    polish_passes: int,
+    robustness: float,
+) -> np.ndarray:
+    """Draw one stratified unequal split with exact global treated count `n_t_total`."""
+    groups = [idx for idx, _ in strata_kernels]
+    counts = _allocate_strata_treat_counts(groups, n_t_total, rng)
+    x_out = np.empty(n, dtype=np.float64)
+    for (idx, Q_b), n_tb in zip(strata_kernels, counts):
+        m = len(idx)
+        if n_tb <= 0:
+            x_out[idx] = -1.0
+        elif n_tb >= m:
+            x_out[idx] = 1.0
+        elif n_tb == 1 or n_tb == m - 1 or Q_b is None:
+            xb = np.array([1.0] * n_tb + [-1.0] * (m - n_tb), dtype=np.float64)
+            rng.shuffle(xb)
+            x_out[idx] = xb
+        else:
+            x_out[idx] = _draw_unequal_split(
+                Q_b, n_tb, rng, polish=polish, polish_passes=polish_passes, robustness=robustness
+            )
+    return x_out
+
+
 def balance_split(
     X: np.ndarray,
     *,
     mode: str = "hybrid",
+    treat_frac: float = 0.5,
     n_draws: int = 8,
     polish: bool = True,
     polish_passes: int = 25,
     rank: int = 10,
     solver: str = "sdp",
+    robustness: float = 0.0,
     weights: np.ndarray | None = None,
     impute: str | None = None,
     strata: np.ndarray | None = None,
     seed: int | None = None,
 ) -> SplitResult:
     """
-    Compute a strictly balanced 50/50 A/B assignment `x in {-1, +1}^n` (`|n_T - n_C| = n % 2`)
-    minimizing covariate imbalance via Bisection SDP + Top-Waterfill rounding.
+    Compute a strictly balanced A/B assignment `x in {-1, +1}^n` minimizing covariate
+    imbalance via Bisection SDP + Top-Waterfill rounding (at `treat_frac=0.5`) or symmetric
+    `K`-block balanced partitioning (at unequal `treat_frac`, e.g. `0.2`, `0.1`, `0.8`).
 
     Parameters
     ----------
@@ -587,18 +805,28 @@ def balance_split(
         - "hybrid": 50/50 RBF-MMD^2 + Mahalanobis-Linear kernel (best for unadjusted DIM at p < n).
         - "rbf": pure RBF-MMD^2 kernel (best with post-experiment CUPED, outliers, or p >= n).
         - "mahal": pure Mahalanobis mean-balance kernel.
+    treat_frac : float, default=0.5
+        Target treatment fraction in `(0, 1)` (e.g., `0.5`, `0.2`, `0.1`, `0.8`).
+        Exact treated count is `round(treat_frac * n)` (requires >= 2 units per arm).
+        For unequal `treat_frac`, symmetric `K`-block partitioning preserves exact uniform
+        marginal inclusion probability `P(i in T) = treat_frac` with zero outlier avoidance.
     n_draws : int, default=8
-        Number of randomized rounding draws (best selected before polish).
+        Number of randomized rounding draws (best selected before polish, used at `treat_frac=0.5`).
     polish : bool, default=True
         Apply exact balanced 1-swap local polish after rounding.
     polish_passes : int, default=25
         Maximum 1-swap polish passes per draw.
     rank : int, default=10
-        Burer-Monteiro SDP factorization rank (used when `solver="sdp"`).
+        Burer-Monteiro SDP factorization rank (used when `solver="sdp"` and `treat_frac=0.5`).
     solver : {"sdp", "swap"}, default="sdp"
         - "sdp": Bisection SDP + Top-Waterfill rounding (+ optional 1-swap polish).
-        - "swap": Fast random-start 1-swap polish on the same kernel matrix (zero `eigh`,
-          scales cleanly to larger `n`).
+        - "swap": Fast random-start 1-swap polish on the same kernel matrix (zero `eigh`).
+    robustness : float in [0.0, 1.0], default=0.0
+        Trade-off knob analogous to Gram-Schmidt Walk's `phi`:
+        - `0.0`: maximum covariate balance (lowest `MMD^2` / `D_M`).
+        - `0.2..0.6`: adds per-draw PSD kernel jitter to cut worst-case adversarial variance
+          `lambda_max(Cov(x))` down toward `~1.4–2.5` while retaining most of the `MMD^2` gain.
+        - `1.0`: uniform random assignment (`lambda_max = 1.0`).
     weights : array-like of shape (p,) or None, default=None
         Optional non-negative feature importance weights.
     impute : {None, "median"}, default=None
@@ -610,36 +838,62 @@ def balance_split(
         Random seed for reproducibility.
     """
     t0 = time.perf_counter()
+    if not np.isfinite(robustness) or not (0.0 <= robustness <= 1.0):
+        raise ValueError(f"robustness must be in [0.0, 1.0], got {robustness}")
     Z, w_full = _prepare_covariates(X, weights=weights, impute=impute, min_n=4)
     n = Z.shape[0]
+    n_t, n_c = _resolve_target_counts(n, treat_frac)
+    is_50_50 = abs(treat_frac - 0.5) < 1e-12
     rng = np.random.default_rng(seed)
 
     if strata is None:
         bundle = _build_kernel_bundle(Z, col_weights=w_full)
-        W_raw = _select_weight_matrix(bundle, mode)
-        is_odd = (n % 2) == 1
-        W = _pad_odd_weight_matrix(W_raw)
-        if solver == "sdp":
-            V = _solve_bisection_sdp_vectors(W, rank=rank, rng=rng)
-        elif solver == "swap":
-            V = None
+        if is_50_50:
+            W_raw = _select_weight_matrix(bundle, mode)
+            is_odd = (n % 2) == 1
+            W = _pad_odd_weight_matrix(W_raw)
+            if solver == "sdp":
+                V = _solve_bisection_sdp_vectors(W, rank=rank, rng=rng)
+            elif solver == "swap":
+                V = None
+            else:
+                raise ValueError(f"Unknown solver '{solver}' (expected 'sdp' or 'swap')")
+            x = _draw_from_block(
+                W, V, is_odd, rng, n_draws, polish, polish_passes, solver, robustness=robustness
+            )
         else:
-            raise ValueError(f"Unknown solver '{solver}' (expected 'sdp' or 'swap')")
-        x = _draw_from_block(W, V, is_odd, rng, n_draws, polish, polish_passes, solver)
-        metrics = balance_metrics(Z, x, _bundle=bundle)
+            Q = _select_psd_kernel(bundle, mode)
+            x = _draw_unequal_split(
+                Q, n_t, rng, polish=polish, polish_passes=polish_passes, robustness=robustness
+            )
+        metrics = balance_metrics(Z, x, treat_frac=treat_frac, _bundle=bundle)
     else:
         groups = _parse_strata(strata, n)
-        block_states: list[tuple[np.ndarray, np.ndarray | None, np.ndarray | None, bool]] = []
-        for idx in groups:
-            if len(idx) >= 4:
-                W_b, V_b, is_odd_b = _build_block_solver_state(
-                    Z[idx], mode, rank, solver, rng, col_weights=w_full
-                )
-                block_states.append((idx, W_b, V_b, is_odd_b))
-            else:
-                block_states.append((idx, None, None, (len(idx) % 2) == 1))
-        x = _draw_stratified_split(block_states, n, rng, n_draws, polish, polish_passes, solver)
-        metrics = balance_metrics(Z, x, weights=w_full)
+        if is_50_50:
+            block_states: list[tuple[np.ndarray, np.ndarray | None, np.ndarray | None, bool]] = []
+            for idx in groups:
+                if len(idx) >= 4:
+                    W_b, V_b, is_odd_b = _build_block_solver_state(
+                        Z[idx], mode, rank, solver, rng, col_weights=w_full
+                    )
+                    block_states.append((idx, W_b, V_b, is_odd_b))
+                else:
+                    block_states.append((idx, None, None, (len(idx) % 2) == 1))
+            x = _draw_stratified_split(
+                block_states, n, rng, n_draws, polish, polish_passes, solver, robustness=robustness
+            )
+        else:
+            strata_kernels: list[tuple[np.ndarray, np.ndarray | None]] = []
+            for idx in groups:
+                if len(idx) >= 4:
+                    b_sub = _build_kernel_bundle(Z[idx], col_weights=w_full)
+                    strata_kernels.append((idx, _select_psd_kernel(b_sub, mode)))
+                else:
+                    strata_kernels.append((idx, None))
+            x = _draw_stratified_unequal_split(
+                strata_kernels, n, n_t, rng, polish=polish, polish_passes=polish_passes, robustness=robustness
+            )
+        metrics = balance_metrics(Z, x, treat_frac=treat_frac, weights=w_full)
 
     ms = (time.perf_counter() - t0) * 1000.0
     return SplitResult(

@@ -241,6 +241,75 @@ def test_high_dim_p_gt_n_and_collinear_no_collapse() -> None:
     assert np.isfinite(res.metrics.d_mahal) and np.isfinite(res.metrics.mmd2)
 
 
+def test_unequal_treat_frac_unbiased_and_inference() -> None:
+    X = _make_skewed_b2b(100, p=8, seed=505)
+    # Inject a 100x whale outlier in row 0 to verify symmetric K-block partition has zero whale avoidance!
+    X_wh = X.copy()
+    X_wh[0, 0] = 100.0
+
+    for tf, exp_nt in [(0.1, 10), (0.2, 20), (0.3, 30), (0.8, 80)]:
+        res = balance_split(X, treat_frac=tf, mode="hybrid", seed=11)
+        assert int(np.sum(res.mask_treat)) == exp_nt
+        assert int(np.sum(res.mask_control)) == 100 - exp_nt
+        m2 = balance_metrics(X, res.x, treat_frac=tf)
+        assert abs(m2.d_mahal - res.metrics.d_mahal) < 1e-9
+        assert abs(m2.mmd2 - res.metrics.mmd2) < 1e-9
+
+    # Verify exact marginal inclusion probability even for the 100x whale at 20/80
+    pr20 = randomization_pool(X_wh, n_splits=200, treat_frac=0.2, mode="rbf", seed=21)
+    assert pr20.treat_frac == 0.2
+    assert pr20.unique_splits >= 190
+    p_whale = float(np.mean(pr20.pool[:, 0] > 0))
+    assert 0.11 <= p_whale <= 0.29, f"Whale inclusion probability drifted from 0.20: {p_whale}"
+    p_all = np.mean(pr20.pool > 0, axis=0)
+    assert float(np.min(p_all)) >= 0.10 and float(np.max(p_all)) <= 0.32
+
+    # Stratified unequal 20/80 split preserves global & per-stratum counts
+    strata = np.array(["A"] * 40 + ["B"] * 60, dtype=object)
+    res_st = balance_split(X, treat_frac=0.2, strata=strata, mode="hybrid", seed=9)
+    assert int(np.sum(res_st.mask_treat)) == 20
+    assert int(np.sum(res_st.mask_treat[:40])) == 8
+    assert int(np.sum(res_st.mask_treat[40:])) == 12
+
+    # Fisher test & studentized CI work seamlessly on unequal PoolResult
+    Z = (X - X.mean(0)) / X.std(0)
+    rng = np.random.default_rng(7)
+    y0 = Z[:, 0] + 0.5 * Z[:, 1] ** 2 + rng.normal(0.0, 0.5, size=100)
+    y0 = (y0 - y0.mean()) / y0.std()
+    pr_clean = randomization_pool(X, n_splits=120, treat_frac=0.2, mode="hybrid", seed=33)
+    x_obs = pr_clean.pool[0]
+    ref = pr_clean.pool[1:]
+    y_obs = y0 + 0.6 * (x_obs > 0)
+    fr = fisher_test(y_obs, x_obs, ref, X=X, adjust="ridge", studentize=True)
+    ci = fisher_ci(y_obs, x_obs, ref, method="studentized", X=X, adjust="ridge")
+    assert fr.p_value < 0.05
+    assert ci.ci_low < ci.ate_estimate < ci.ci_high
+
+    # Negative control: invalid treat_frac raises ValueError
+    for bad_tf in (0.0, 1.0, -0.1, 0.99):
+        caught = False
+        try:
+            balance_split(X[:20], treat_frac=bad_tf)
+        except ValueError:
+            caught = True
+        assert caught
+
+
+def test_spectral_robustness_knob_and_max_eig_cov() -> None:
+    X = _make_skewed_b2b(80, p=8, seed=101)
+    p0 = randomization_pool(X, n_splits=250, mode="rbf", solver="swap", robustness=0.0, seed=1)
+    p5 = randomization_pool(X, n_splits=250, mode="rbf", solver="swap", robustness=0.5, seed=2)
+    p1 = randomization_pool(X, n_splits=250, mode="rbf", solver="swap", robustness=1.0, seed=3)
+    assert p0.max_eig_cov > p5.max_eig_cov > p1.max_eig_cov * 0.95
+    assert p5.max_eig_cov < 3.5, f"robustness=0.5 max_eig_cov too high: {p5.max_eig_cov}"
+    assert p5.mean_mmd2 < p1.mean_mmd2 * 0.25
+
+    # SDP solver with robustness > 0 also reduces max_eig_cov substantially
+    ps0 = randomization_pool(X, n_splits=250, mode="rbf", solver="sdp", robustness=0.0, seed=4)
+    ps5 = randomization_pool(X, n_splits=250, mode="rbf", solver="sdp", robustness=0.5, seed=5)
+    assert ps5.max_eig_cov < ps0.max_eig_cov * 0.6
+
+
 def test_cli_csv_roundtrip_and_v02_flags() -> None:
     X = _make_skewed_b2b(40, p=4, seed=77)
     X[2, 1] = np.nan
@@ -300,6 +369,29 @@ def test_cli_csv_roundtrip_and_v02_flags() -> None:
         for a in range(4):
             assert sum(1 for r in r4 if r["arm"] == f"arm_{a}") == 10
 
+        # Unequal 20/80 CLI mode with --robustness 0.3
+        out_20 = Path(td) / "assign20.csv"
+        rc20 = cli_main(
+            [
+                str(in_csv4),
+                "--id-col",
+                "0",
+                "--impute",
+                "median",
+                "--treat-frac",
+                "0.2",
+                "--robustness",
+                "0.3",
+                "--out",
+                str(out_20),
+            ]
+        )
+        assert rc20 == 0
+        with out_20.open("r", encoding="utf-8") as f:
+            r20 = list(csv.DictReader(f))
+        assert len(r20) == 40
+        assert sum(1 for r in r20 if r["arm"] == "T") == 8
+
 
 if __name__ == "__main__":
     test_top_waterfill_structural_invariants()
@@ -309,5 +401,7 @@ if __name__ == "__main__":
     test_multi_arm_recursive_bisection()
     test_randomization_pool_fisher_test_and_ci()
     test_high_dim_p_gt_n_and_collinear_no_collapse()
+    test_unequal_treat_frac_unbiased_and_inference()
+    test_spectral_robustness_knob_and_max_eig_cov()
     test_cli_csv_roundtrip_and_v02_flags()
-    print("[tw-balance v0.2.0] ALL 8 TEST GROUPS PASSED (0 warnings, 0 failures).")
+    print("[tw-balance v0.3.0] ALL 10 TEST GROUPS PASSED (0 warnings, 0 failures).")

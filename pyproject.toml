@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "tw-balance"
-version = "0.2.0"
+version = "0.3.0"
 description = "Balanced A/B covariate matching via Bisection SDP + Top-Waterfill rounding with exact Fisher randomization inference"
 readme = "README.md"
 license = "MIT"
