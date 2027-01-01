@@ -453,16 +453,26 @@ def _greedy_rebalance(W: np.ndarray, x_in: np.ndarray) -> np.ndarray:
     return x
 
 
-def _local_1swap_polish(W: np.ndarray, x_in: np.ndarray, max_passes: int = 25) -> np.ndarray:
+def _local_1swap_polish(
+    W: np.ndarray,
+    x_in: np.ndarray,
+    max_passes: int = 25,
+    rng: np.random.Generator | None = None,
+) -> np.ndarray:
     x = x_in.copy()
     Wx = W @ x
     for _ in range(max_passes):
         pos = np.where(x == 1.0)[0]
         neg = np.where(x == -1.0)[0]
         gain_mat = Wx[pos, None] - Wx[None, neg] + 2.0 * W[np.ix_(pos, neg)]
-        flat_idx = int(np.argmax(gain_mat))
-        if float(gain_mat.flat[flat_idx]) <= 1e-9:
+        best_gain = float(np.max(gain_mat))
+        if best_gain <= 1e-9:
             break
+        if rng is not None:
+            ties = np.flatnonzero(gain_mat >= best_gain - 1e-12)
+            flat_idx = int(ties[0]) if len(ties) == 1 else int(rng.choice(ties))
+        else:
+            flat_idx = int(np.argmax(gain_mat))
         pi, nj = divmod(flat_idx, len(neg))
         i, j = int(pos[pi]), int(neg[nj])
         x[i] = -1.0
@@ -471,7 +481,27 @@ def _local_1swap_polish(W: np.ndarray, x_in: np.ndarray, max_passes: int = 25) -
     return x
 
 
-def _solve_bisection_sdp_vectors(W: np.ndarray, rank: int, rng: np.random.Generator) -> np.ndarray:
+def _solve_bisection_sdp_vectors(
+    W: np.ndarray,
+    rank: int,
+    rng: np.random.Generator | None = None,
+    *,
+    max_iter: int = 100,
+    tol: float = 1e-4,
+    return_iters: bool = False,
+) -> np.ndarray | tuple[np.ndarray, int]:
+    """
+    Deterministic Burer-Monteiro Bisection SDP solver with spectral warm start.
+
+    The initialization uses the top-`rank` eigenvectors of the graph Laplacian `L = diag(W 1) - W`
+    with deterministic sign canonicalization (largest-magnitude entry positive), so the returned
+    embedding `V` is 100% invariant to `seed` and guarantees cross-seed exchangeability between
+    `balance_split` and `randomization_pool`. (`rng` is accepted only for backward compatibility
+    and ignored.)
+    """
+    del rng
+    if rank < 1:
+        raise ValueError(f"rank must be >= 1, got {rank}")
     n = W.shape[0]
     r = min(rank, n)
     L = np.diag(W.sum(axis=1)) - W
@@ -486,9 +516,14 @@ def _solve_bisection_sdp_vectors(W: np.ndarray, rank: int, rng: np.random.Genera
 
     evals, evecs = np.linalg.eigh(L)
     top_k = min(r, n - 1)
+    top_vecs = evecs[:, -top_k:].copy()
+    for k in range(top_k):
+        pivot = int(np.argmax(np.abs(top_vecs[:, k])))
+        if top_vecs[pivot, k] < 0.0:
+            top_vecs[:, k] = -top_vecs[:, k]
+
     V0 = np.zeros((n, r), dtype=np.float64)
-    V0[:, :top_k] = evecs[:, -top_k:] * np.sqrt(np.maximum(evals[-top_k:], 1e-6))
-    V0 += 0.05 * rng.standard_normal((n, r))
+    V0[:, :top_k] = top_vecs * np.sqrt(np.maximum(evals[-top_k:], 1e-6))
     V = project(V0, iters=16)
 
     def obj(X: np.ndarray) -> float:
@@ -497,31 +532,33 @@ def _solve_bisection_sdp_vectors(W: np.ndarray, rank: int, rng: np.random.Genera
     cur = obj(V)
     lam_max = max(1e-9, float(evals[-1]))
     step = 1.5 / lam_max
-    for it in range(100):
+    iters_run = 0
+    for it in range(max_iter):
+        iters_run = it + 1
+        prev_val = cur
         G = 0.5 * (L @ V)
         G_tan = G - np.sum(G * V, axis=1, keepdims=True) * V
         accepted = False
         s_try = step
-        vn = cur
         for _ in range(8):
             Vn = project(V + s_try * G_tan, iters=10)
             vn = obj(Vn)
-            if vn >= cur - 1e-12:
+            if vn >= prev_val - 1e-12:
                 V = Vn
-                if vn - cur < 1e-8 * max(1.0, cur):
-                    cur = vn
-                    accepted = True
-                    break
                 cur = vn
-                step = min(s_try * 1.25, 8.0 / lam_max)
+                if cur - prev_val >= tol * max(1.0, abs(prev_val)):
+                    step = min(s_try * 1.25, 16.0 / lam_max)
                 accepted = True
                 break
             s_try *= 0.5
         if not accepted:
             break
-        if it > 12 and abs(vn - cur) < 1e-8 * max(1.0, cur):
+        if it > 12 and abs(cur - prev_val) < tol * max(1.0, abs(prev_val)):
             break
-    return project(V, iters=30)
+    V_out = project(V, iters=30)
+    if return_iters:
+        return V_out, iters_run
+    return V_out
 
 
 def _pad_odd_weight_matrix(W: np.ndarray) -> np.ndarray:
@@ -546,6 +583,8 @@ def _draw_one_split(
     robustness: float = 0.0,
 ) -> np.ndarray:
     n = W.shape[0]
+    if n_draws < 1:
+        raise ValueError(f"n_draws must be >= 1, got {n_draws}")
     if not np.isfinite(robustness) or not (0.0 <= robustness <= 1.0):
         raise ValueError(f"robustness must be in [0.0, 1.0], got {robustness}")
     if robustness >= 1.0 - 1e-12:
@@ -560,14 +599,14 @@ def _draw_one_split(
         base = np.array([1.0] * (n // 2) + [-1.0] * (n // 2), dtype=np.float64)
         best_c = -1e30
         best_x = base
-        for _ in range(max(1, n_draws)):
+        for _ in range(n_draws):
             cand = rng.permutation(base)
             c = _cut_value(W_use, cand)
             if c > best_c:
                 best_c = c
                 best_x = cand
         if polish:
-            best_x = _local_1swap_polish(W_use, best_x, max_passes=eff_passes)
+            best_x = _local_1swap_polish(W_use, best_x, max_passes=eff_passes, rng=rng)
         if rng.random() < 0.5:
             best_x = -best_x
         return best_x
@@ -585,7 +624,7 @@ def _draw_one_split(
 
     best_c = -1.0
     best_x = np.ones(n, dtype=np.float64)
-    for _ in range(max(1, n_draws)):
+    for _ in range(n_draws):
         s = int(rng.integers(0, n))
         u0 = V_use[s].copy()
         u0 /= max(1e-12, float(np.linalg.norm(u0)))
@@ -614,7 +653,7 @@ def _draw_one_split(
             best_x = x
 
     if polish:
-        best_x = _local_1swap_polish(W_use, best_x, max_passes=eff_passes)
+        best_x = _local_1swap_polish(W_use, best_x, max_passes=eff_passes, rng=rng)
     # Global sign flip guarantees exact E[x_i] == 0 for every unit
     if rng.random() < 0.5:
         best_x = -best_x
@@ -626,17 +665,18 @@ def _build_block_solver_state(
     mode: str,
     rank: int,
     solver: str,
-    rng: np.random.Generator,
+    rng: np.random.Generator | None = None,
     col_weights: np.ndarray | None = None,
 ) -> tuple[np.ndarray, np.ndarray | None, bool]:
     """Prepare padded even-sized weight matrix and optional SDP embedding for one stratum/block."""
+    del rng
     n_b = Z_block.shape[0]
     is_odd = (n_b % 2) == 1
     bundle = _build_kernel_bundle(Z_block, col_weights=col_weights)
     W_raw = _select_weight_matrix(bundle, mode)
     W = _pad_odd_weight_matrix(W_raw)
     if solver == "sdp":
-        V = _solve_bisection_sdp_vectors(W, rank=rank, rng=rng)
+        V = _solve_bisection_sdp_vectors(W, rank=rank)
     elif solver == "swap":
         V = None
     else:
@@ -853,7 +893,7 @@ def balance_split(
             is_odd = (n % 2) == 1
             W = _pad_odd_weight_matrix(W_raw)
             if solver == "sdp":
-                V = _solve_bisection_sdp_vectors(W, rank=rank, rng=rng)
+                V = _solve_bisection_sdp_vectors(W, rank=rank)
             elif solver == "swap":
                 V = None
             else:

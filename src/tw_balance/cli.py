@@ -20,32 +20,73 @@ def _parse_float_or_nan(cell: str) -> float:
     return float(s)
 
 
+def _is_finite_float(cell: str) -> bool:
+    s = cell.strip()
+    if not s:
+        return False
+    try:
+        return bool(np.isfinite(float(s)))
+    except ValueError:
+        return False
+
+
+def _normalize_col_index(col: int | None, ncols: int, flag: str) -> int | None:
+    if col is None:
+        return None
+    norm = col + ncols if col < 0 else col
+    if not (0 <= norm < ncols):
+        raise ValueError(f"{flag}={col} is out of bounds for CSV with {ncols} columns")
+    return norm
+
+
 def _read_csv(
     path: Path,
     id_col: int | None,
     strata_col: int | None,
     has_header: bool,
 ) -> tuple[list[str], list[str], np.ndarray, np.ndarray | None]:
-    with path.open("r", encoding="utf-8", newline="") as f:
+    with path.open("r", encoding="utf-8-sig", newline="") as f:
         rows = list(csv.reader(f))
-    if not rows:
+    non_empty_rows = [r for r in rows if r and any(c.strip() for c in r)]
+    if not non_empty_rows:
         raise ValueError(f"Empty CSV: {path}")
-    header = rows[0] if has_header else [f"col_{i}" for i in range(len(rows[0]))]
-    data_rows = rows[1:] if has_header else rows
 
-    skip_cols = {c for c in (id_col, strata_col) if c is not None}
+    ncols = len(non_empty_rows[0])
+    id_idx = _normalize_col_index(id_col, ncols, "--id-col")
+    strata_idx = _normalize_col_index(strata_col, ncols, "--strata-col")
+    if id_idx is not None and strata_idx is not None and id_idx == strata_idx:
+        raise ValueError("--id-col and --strata-col cannot refer to the same column")
+
+    skip_cols = {c for c in (id_idx, strata_idx) if c is not None}
+    if has_header:
+        first_row = non_empty_rows[0]
+        check_cells = [first_row[j] for j in range(ncols) if j not in skip_cols]
+        if check_cells and all(_is_finite_float(c) for c in check_cells):
+            raise ValueError(
+                f"Row 0 of {path} appears to be numeric data rather than column headers ({first_row!r}). "
+                "Pass --no-header if this CSV has no header row, or include a header row."
+            )
+        header = first_row
+        data_rows = non_empty_rows[1:]
+    else:
+        header = [f"col_{i}" for i in range(ncols)]
+        data_rows = non_empty_rows
+
+    if not data_rows:
+        raise ValueError(f"CSV has no data rows: {path}")
+
     ids: list[str] = []
     strata_vals: list[str] = []
     feats: list[list[float]] = []
     for idx, r in enumerate(data_rows):
-        if not r or all(not c.strip() for c in r):
-            continue
-        ids.append(r[id_col] if id_col is not None else str(idx))
-        if strata_col is not None:
-            strata_vals.append(r[strata_col].strip())
+        if len(r) != ncols:
+            raise ValueError(f"Inconsistent column count at data row {idx}: expected {ncols}, got {len(r)}")
+        ids.append(r[id_idx] if id_idx is not None else str(idx))
+        if strata_idx is not None:
+            strata_vals.append(r[strata_idx].strip())
         feats.append([_parse_float_or_nan(c) for j, c in enumerate(r) if j not in skip_cols])
 
-    strata_arr = np.asarray(strata_vals, dtype=object) if strata_col is not None else None
+    strata_arr = np.asarray(strata_vals, dtype=object) if strata_idx is not None else None
     return header, ids, np.asarray(feats, dtype=np.float64), strata_arr
 
 

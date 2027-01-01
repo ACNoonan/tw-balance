@@ -22,17 +22,21 @@ X = np.random.default_rng(0).normal(size=(80, 10))
 res = balance_split(X, mode="hybrid", seed=42)
 print(res.metrics)  # BalanceMetrics(d_mahal=..., l2_imbal=..., max_smd=..., mmd2=...)
 
-# 2. Randomization pool + studentized Ridge-CUPED Fisher test & 95% CI
-#    Set robustness=0.4 (analogous to GSW's phi) to bound worst-case Cov(x) eigenvalues
-pool = randomization_pool(X, n_splits=200, mode="rbf", robustness=0.4, seed=42)
+# 2. Randomization pool (use the SAME mode/design options as balance_split!) + Fisher test & 95% CI
+#    Deterministic spectral SDP warm start guarantees cross-seed exchangeability.
+pool = randomization_pool(X, n_splits=200, mode="hybrid", seed=43)
 y_obs = X[:, 0] + 0.35 * (res.x > 0)
 fri = fisher_test(y_obs, res.x, pool, X=X, adjust="ridge", studentize=True)
 ci = fisher_ci(y_obs, res.x, pool, method="studentized", X=X, adjust="ridge")
 print(fri.ate_estimate, fri.p_value, (ci.ci_low, ci.ci_high), pool.max_eig_cov)
 
+#    To bound worst-case Cov(x) eigenvalues, pass matching robustness=0.4 to both calls:
+#    res_rob = balance_split(X, mode="rbf", robustness=0.4, seed=42)
+#    pool_rob = randomization_pool(X, n_splits=200, mode="rbf", robustness=0.4, seed=43)
+
 # 3. Unbiased unequal holdout (e.g. 20/80 or 10/90) via symmetric K-block partitioning
 res20 = balance_split(X, treat_frac=0.2, mode="rbf", seed=42)
-pool20 = randomization_pool(X, n_splits=200, treat_frac=0.2, mode="rbf", seed=42)
+pool20 = randomization_pool(X, n_splits=200, treat_frac=0.2, mode="rbf", seed=43)
 
 # 4. Stratified large-n split (e.g. 10,000 units across 50 strata in ~0.22 s)
 # res_big = balance_split(X_big, strata=region_ids, solver="swap", polish_passes=15, seed=42)
@@ -55,7 +59,7 @@ tw-balance accounts.csv --id-col 0 --arms 4 --out assign4.csv
 - `treat_frac` (default `0.5`) — supports any split ratio in `(0, 1)` (e.g., `0.1`, `0.2`, `0.3`, `0.8`). For unequal ratios, uses symmetric `K`-block balanced partitioning + uniform block selection so every unit (including extreme outliers) keeps exact uniform inclusion probability `P(i in T) = treat_frac`, eliminating the whale-avoidance bias of naive unequal optimization and rerandomization.
 - `solver="sdp"` (default) vs `solver="swap"` — `sdp` runs Bisection SDP + certified Top-Waterfill rounding + 1-swap polish; `swap` runs fast random-start balanced 1-swap polish on the exact same kernel matrix with zero `eigh` (`3x–5x` faster at `n >= 500`, `n = 10,000` across `50` strata in `218 ms`).
 - `robustness` in `[0.0, 1.0]` (default `0.0`) — spectral robustness knob analogous to Gram–Schmidt Walk's `phi`. `0.0` maximizes covariate balance; `0.3..0.6` adds per-draw PSD kernel jitter, cutting out-of-sample worst-case adversarial variance `lambda_max(Cov(x))` by `65%–71%` (down to `1.5–1.8`) while staying `2.0x–2.8x` below `GSW(phi=0.1)` on `MMD^2`.
-- `fisher_ci(..., method="studentized")` (default) — Wu & Ding (2021) studentized Fisher CI (optionally `adjust="ridge"`). Cuts CI width `25%–49%` vs Neyman while holding `>= 95%` coverage under constant TE and moderate HTE (`var_ratio <= 4` at `n=80`, `<= 10` at `n=200`). For small `n <= 80` with extreme `> 10x` heavy-tail arm variance ratio (`ci.var_ratio`), use `method="neyman"`. `method="inverted"` provides exact sharp-null bisection inversion.
+- `fisher_test` & `fisher_ci(..., method="studentized")` (default) — deterministic spectral SDP initialization guarantees exact cross-seed exchangeability whenever `balance_split` and `randomization_pool` share the same `mode`, `solver`, and design options. `fisher_test().rand_se` is computed on constant-TE shifted outcomes `y - tau_hat * I_T` (invariant to additive constant treatment effects). Wu & Ding (2021) studentized Fisher CIs (optionally `adjust="ridge"`) cut CI width `25%–49%` vs Neyman while holding `>= 95%` coverage under constant TE and moderate HTE (`var_ratio <= 4` at `n=80`, `<= 10` at `n=200`). **Caveat:** `rand_se` and randomization CIs (`method="studentized"` / `"inverted"`) assume constant additive treatment effects (or smooth HTE) and can under-cover under extreme single-unit HTE outliers (e.g., one unit with `tau_0 = 50` landing in control, where coverage drops to `~52%–60%`) or small `n <= 80` with `> 10x` arm variance ratio (`ci.var_ratio`); in those regimes use `method="neyman"`.
 
 ## Benchmark Results
 
@@ -88,7 +92,11 @@ From `benchmarks/bench_comprehensive_suite.py` (`benchmarks/results_comprehensiv
 | | **`tw-balance (hybrid)`** | **`0.0`** | **`0.048`** | `0.84` | **`0.0780 / 0.0794 / 0.0793`** | **`1.000`** | **`0.59`** |
 | | **`tw-balance (rbf)`** | **`0.0`** | `0.086` | **`0.53`** | `0.0797 / 0.0838 / 0.0834` | `0.985` | `0.60` |
 
-*Notes:* FRI Type-I error is `<= 0.050` across all 20 cells (`0.045–0.050` on continuous targets; `0.015` on `breast_cancer_bin` `TW_Hyb` due to discrete ties among only 8 distinct malignant-count differences, with `unique_splits = 200/200` and `locked_90 = 0.001%`).
+*Notes:*
+- Exact sharp-null FRI Type-I `<= 0.05` holds by cross-seed exchangeability (verified out-of-sample with independent reference pools in `bench_comprehensive_suite.py`; note very small `n <= 10` can collapse to few unique splits unless `robustness > 0`).
+- On `breast_cancer_bin`/`breast_cancer_area`, `n=568` drops the 569th row for even 50/50 comparison; on `breast_cancer_area`, `mean area` is held out while correlated geometric features (`mean radius`, `mean perimeter`, `worst area`) remain in `X`, yielding very small post-adjustment RMSEs (`0.003–0.007` SD).
+- Baseline nuances: in `bench_comprehensive_suite.py`, `GSW_phi01` receives unwhitened standardized covariates `Z` while `Rerand_1000` receives whitened `Zw` (whitening GSW on `breast_cancer_area` lowers its Ridge RMSE from `0.0063` to `0.0048`, while `tw-balance` still wins by `33%–38%`), and the benchmark GSW implementation rebuilds `X_S^T X_S` each step rather than rank-1 Sherman–Morrison updates (`~1.7x–2.9x` faster with Sherman–Morrison, putting `tw-balance` at `~1.75x` faster than Sherman–Morrison GSW on `breast_cancer_area` vs `4.65x–5.77x` in the table, and `6.6x` is `wine_proline`; `Rerand_1000` is faster than `tw-balance` on both `n=568` breast-cancer sets).
+- In `results_comprehensive_suite.json` Pillar 2 HTE tables, `|bias| <= 0.011` and `Neyman 99.5%–100%` apply to `tw-balance` rows (`Random_50_50` and `GSW_phi01` show `|bias|` up to `0.019` and Neyman coverage `96%–98.5%`). In `results_gsw_and_cuped.json`, `mode="rbf"` cuts whale post-Ridge RMSE by `13%–17%` on `saas_b2b_p8` and `4%–16%` on `eval_clinical_p20`.
 
 ### 2. Unequal Holdouts (`20/80` & `10/90`) & Spectral Robustness Frontier (`benchmarks/bench_unequal_and_robustness.py`)
 
@@ -146,7 +154,7 @@ Single `balance_split` and full `randomization_pool` timings on CPU (Apple Silic
 | `10,000` (`50 × 200`) | — | `218.2 ms` | — | `D_M = 0.0097` |
 
 **Edge-case behavior (`benchmarks/results_comprehensive_suite.json`):**
-- **Collinear + constant columns (`n=80, p=12`):** Zero warnings/NaNs; `TW_Hyb` cuts `D_M` `8.0x` and `TW_RBF` cuts `MMD^2` `7.8x`.
+- **Collinear + constant columns (`n=80, p=12`):** Zero warnings/NaNs; `TW_Hyb` cuts `D_M` `8.0x` and `TW_RBF` cuts `MMD^2` `7.8x` vs `Random_50_50` (`2.2x–3.0x` vs `Rerand_1000` / `GSW_phi01`).
 - **Extreme `100x` outlier whale (`n=80, p=8`):** `TW_RBF` cuts post-Ridge-CUPED RMSE by `46%–50%` vs all baselines (`0.0873` vs `0.1620–0.1733`).
 - **High-dimensional `p > n` (`n=40, p=60`):** Automatic ridge-regularized covariance (`reg = max(0.5, p/n)`) avoids split collapse (`160–175/200` unique splits, `0.00%` locked pairs); `TW_RBF` cuts post-Ridge-CUPED RMSE by `19%–23%` (`0.2060` vs `0.2543–0.2674`).
 - **Unstratified ceiling:** Above `n ~ 1,500` without strata, dense `O(n^2)` kernels dominate; pass `strata=` (with blocks `<= 500`) to scale cleanly to `n = 10,000+`.

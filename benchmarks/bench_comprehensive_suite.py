@@ -133,32 +133,50 @@ def pool_balance_summary(Z: np.ndarray, bundle: dict[str, np.ndarray], pool: np.
     }
 
 
-def evaluate_fri_power_and_type1(pool: np.ndarray, y0: np.ndarray, tau: float, alpha: float = 0.05) -> tuple[float, float]:
+def evaluate_fri_power_and_type1(
+    realized_pool: np.ndarray,
+    ref_pool: np.ndarray,
+    y0: np.ndarray,
+    tau: float,
+    alpha: float = 0.05,
+) -> tuple[float, float]:
     """
-    Exact leave-one-out Fisher randomization test power (at constant effect `tau`)
-    and Type-I error (at `tau = 0`) using arm-size-normalized DIM (handles GSW cleanly too).
+    Out-of-pool Fisher randomization test power (at constant effect `tau`) and Type-I error
+    (at `tau = 0`) evaluating each independent split in `realized_pool` against an independent
+    reference pool `ref_pool` drawn from a separate seed. Uses arm-size-normalized DIM.
     """
-    M = pool.shape[0]
-    # Precompute arm-normalized weight matrix W_norm (M, n) where W_norm[m] @ y == mean(Y_T) - mean(Y_C)
-    mt = pool > 0
-    mc = pool < 0
-    nt = np.sum(mt, axis=1, keepdims=True).astype(np.float64)
-    nc = np.sum(mc, axis=1, keepdims=True).astype(np.float64)
-    W_norm = np.where(mt, 1.0 / nt, -1.0 / nc)
+    M = realized_pool.shape[0]
+    M_ref = ref_pool.shape[0]
 
-    # Type-I under sharp null tau = 0
-    t_null = W_norm @ y0  # (M,)
-    abs_null = np.abs(t_null)
-    # For each realized draw m, p_m = (#{|t_j| >= |t_m|} over all j including m) / M
-    p_null = np.mean(abs_null[None, :] >= abs_null[:, None] - 1e-12, axis=1)
+    mt_real = realized_pool > 0
+    mc_real = realized_pool < 0
+    W_real = np.where(
+        mt_real,
+        1.0 / np.sum(mt_real, axis=1, keepdims=True).astype(np.float64),
+        -1.0 / np.sum(mc_real, axis=1, keepdims=True).astype(np.float64),
+    )
+
+    mt_ref = ref_pool > 0
+    mc_ref = ref_pool < 0
+    W_ref = np.where(
+        mt_ref,
+        1.0 / np.sum(mt_ref, axis=1, keepdims=True).astype(np.float64),
+        -1.0 / np.sum(mc_ref, axis=1, keepdims=True).astype(np.float64),
+    )
+
+    # Type-I under sharp null tau = 0: compare each independent realized split against ref_pool
+    abs_obs_null = np.abs(W_real @ y0)  # (M,)
+    abs_ref_null = np.abs(W_ref @ y0)  # (M_ref,)
+    p_null = (1.0 + np.sum(abs_ref_null[None, :] >= abs_obs_null[:, None] - 1e-12, axis=1)) / float(M_ref + 1)
     type1 = float(np.mean(p_null <= alpha))
 
-    # Power under constant effect tau: for realized split m, y_obs = y0 + tau * (pool[m] > 0)
+    # Power under constant effect tau: for each independent realized split m, y_obs = y0 + tau * (realized[m] > 0)
     rej = 0
     for m in range(M):
-        y_obs = y0 + tau * mt[m].astype(np.float64)
-        t_all = np.abs(W_norm @ y_obs)
-        p_m = float(np.mean(t_all >= t_all[m] - 1e-12))
+        y_obs = y0 + tau * mt_real[m].astype(np.float64)
+        t_obs = abs(float(W_real[m] @ y_obs))
+        t_ref = np.abs(W_ref @ y_obs)
+        p_m = float((1 + int(np.sum(t_ref >= t_obs - 1e-12))) / (M_ref + 1))
         if p_m <= alpha:
             rej += 1
     power = rej / float(M)
@@ -211,11 +229,13 @@ def run_pillar1_real_datasets() -> list[dict]:
         n, p = Z.shape
         bundle = _build_kernel_bundle(Z)
         pools = build_all_pools(Z, bundle, M=M, seed=seed)
+        ref_pools = build_all_pools(Z, bundle, M=M, seed=seed + 10000)
 
         print(f"\n--- {name} (n={n}, p={p}, M={M}, tau_power={tau_pow}) ---", flush=True)
         row_methods = {}
         for mname in methods:
             pool, ms_total = pools[mname]
+            ref_pool, _ = ref_pools[mname]
             bal = pool_balance_summary(Z, bundle, pool)
             errs_dim = np.empty(M)
             errs_lin = np.empty(M)
@@ -225,7 +245,7 @@ def run_pillar1_real_datasets() -> list[dict]:
                 errs_dim[m] = td
                 errs_lin[m] = tl
                 errs_rdg[m] = tr
-            power, type1 = evaluate_fri_power_and_type1(pool, y0, tau=tau_pow, alpha=0.05)
+            power, type1 = evaluate_fri_power_and_type1(pool, ref_pool, y0, tau=tau_pow, alpha=0.05)
 
             rec = {
                 **bal,

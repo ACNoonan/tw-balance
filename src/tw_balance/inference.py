@@ -111,6 +111,23 @@ def _fit_ridge_cuped_beta(y: np.ndarray, x: np.ndarray, Z: np.ndarray, ridge_lam
     return np.linalg.solve(Z_pool.T @ Z_pool + ridge_lam * np.eye(p), Z_pool.T @ y_pool)
 
 
+def _make_pool_rng(seed: int | None) -> np.random.Generator:
+    """
+    Derive a reproducible RNG stream for `randomization_pool` distinct from `balance_split(seed)`.
+
+    Even when a caller passes the same integer `seed` to both `balance_split` and
+    `randomization_pool`, the pool stream uses an independent `SeedSequence` spawn so
+    `pool.pool[0]` is an independent, exchangeable draw rather than a duplicate of `res.x`.
+    """
+    if seed is None:
+        return np.random.default_rng()
+    if isinstance(seed, (int, np.integer)):
+        if int(seed) < 0:
+            raise ValueError(f"seed must be non-negative, got {seed}")
+        return np.random.default_rng(np.random.SeedSequence([int(seed), 0x504F4F4C]))
+    return np.random.default_rng(seed)
+
+
 def _validate_inference_inputs(
     y: np.ndarray,
     split: np.ndarray,
@@ -121,11 +138,24 @@ def _validate_inference_inputs(
     treat_frac = pool.treat_frac if isinstance(pool, PoolResult) else None
     ref = pool.pool if isinstance(pool, PoolResult) else np.asarray(pool, dtype=np.float64)
 
+    if yv.ndim != 1:
+        raise ValueError(f"y must be 1D, got shape {yv.shape}")
     n = yv.shape[0]
-    if yv.ndim != 1 or xv.shape != (n,) or ref.ndim != 2 or ref.shape[1] != n:
-        raise ValueError("Incompatible shapes for y, split, and pool")
+    if n < 4:
+        raise ValueError(f"y must have length >= 4, got n={n}")
+    if xv.shape != (n,):
+        raise ValueError(f"split must have shape ({n},), got {xv.shape}")
+    if ref.ndim != 2 or ref.shape[1] != n:
+        raise ValueError(f"pool must be 2D with {n} columns, got shape {ref.shape}")
+    if ref.shape[0] < 2:
+        raise ValueError(f"pool must contain at least 2 splits, got {ref.shape[0]}")
+
     if not np.all(np.isfinite(yv)):
         raise ValueError("y contains NaN or infinite values")
+    if not np.all(np.isfinite(xv)):
+        raise ValueError("Realized split contains NaN or infinite values")
+    if not np.all(np.isfinite(ref)):
+        raise ValueError("pool contains NaN or infinite values")
     if not np.all((xv == 1.0) | (xv == -1.0)):
         raise ValueError("Realized split must have entries strictly in {-1, +1}")
     if not np.all((ref == 1.0) | (ref == -1.0)):
@@ -133,6 +163,11 @@ def _validate_inference_inputs(
 
     nt_obs = int(np.sum(xv > 0))
     nt_ref = np.sum(ref > 0, axis=1)
+    if nt_obs == 0 or nt_obs == n:
+        raise ValueError("Realized split must contain both treated (+1) and control (-1) units")
+    if np.any((nt_ref == 0) | (nt_ref == n)):
+        raise ValueError("Every row in pool must contain both treated (+1) and control (-1) units")
+
     if treat_frac is not None and abs(treat_frac - 0.5) >= 1e-12:
         n_t_exp, _ = _resolve_target_counts(n, treat_frac)
         if nt_obs != n_t_exp:
@@ -151,6 +186,9 @@ def _validate_inference_inputs(
             raise ValueError("Every row in pool must share the same valid arm counts (each >= 2)")
         if nt_obs != n_t_exp:
             raise ValueError(f"Realized split has {nt_obs} treated units, expected {n_t_exp} to match pool")
+
+    if len({row.tobytes() for row in ref}) < 2:
+        raise ValueError("pool must contain at least 2 distinct splits for randomization inference")
 
     return yv, xv, ref
 
@@ -173,9 +211,13 @@ def randomization_pool(
     seed: int | None = None,
 ) -> PoolResult:
     """
-    Solve the Bisection SDP once (or use `solver="swap"` / unequal `treat_frac` K-block
-    partitioning), then draw `n_splits` independent assignments for exact Fisher randomization
-    inference.
+    Solve the deterministic Bisection SDP once (or use `solver="swap"` / unequal `treat_frac`
+    K-block partitioning), then draw `n_splits` independent assignments for exact Fisher
+    randomization inference.
+
+    Because the SDP embedding is deterministically initialized from the Laplacian eigenvectors,
+    splits drawn by `balance_split` and `randomization_pool` are strictly exchangeable across
+    any seeds whenever `mode`, `solver`, and design options match.
 
     Reports `max_eig_cov`: the largest eigenvalue of the standardized assignment covariance
     matrix `(P_std.T @ P_std) / n_splits` (spectral worst-case variance diagnostic; note
@@ -190,7 +232,7 @@ def randomization_pool(
     n = Z.shape[0]
     n_t, _ = _resolve_target_counts(n, treat_frac)
     is_50_50 = abs(treat_frac - 0.5) < 1e-12
-    rng = np.random.default_rng(seed)
+    rng = _make_pool_rng(seed)
 
     pool = np.empty((n_splits, n), dtype=np.float64)
     if strata is None:
@@ -200,7 +242,7 @@ def randomization_pool(
             is_odd = (n % 2) == 1
             W = _pad_odd_weight_matrix(W_raw)
             if solver == "sdp":
-                V = _solve_bisection_sdp_vectors(W, rank=rank, rng=rng)
+                V = _solve_bisection_sdp_vectors(W, rank=rank)
             elif solver == "swap":
                 V = None
             else:
@@ -309,6 +351,19 @@ def fisher_test(
     Exact two-sided Fisher randomization test under the sharp null H0: Y_i(1) == Y_i(0).
 
     Works for both 50/50 and unequal `treat_frac` splits.
+
+    Notes
+    -----
+    - `p_value` is computed on the raw (or Ridge-adjusted) outcomes under the sharp null
+      `H0: tau = 0`, and is exact whenever `split` and `pool` are drawn from the same
+      randomization distribution (same `mode`, `solver`, and design parameters).
+    - `rand_se` is computed on the shifted constant-effect outcomes
+      `y_shifted = y_work - ate_estimate * (split == 1)` (matching `H0: tau = tau_hat`),
+      so `rand_se` is invariant to adding any constant additive treatment effect `tau`.
+    - Both `rand_se` and `fisher_ci` assume constant additive treatment effects (or smooth
+      HTE) and can under-cover under extreme single-unit HTE outliers (e.g., a single unit
+      with `tau_0 = 50` that lands in control). For extreme arm-variance ratios, inspect
+      `fisher_ci(..., method="studentized").var_ratio` or use `method="neyman"`.
     """
     yv, xv, ref = _validate_inference_inputs(y, split, pool)
     if adjust == "ridge":
@@ -328,7 +383,11 @@ def fisher_test(
     w_obs = _arm_weight_matrix(xv[None, :])[0]
     t_obs = float(w_obs @ y_work)
     t_ref = W_ref @ y_work
-    rand_se = float(np.std(t_ref, ddof=1)) if len(t_ref) > 1 else 0.0
+
+    # Compute randomization SE under H0: tau = t_obs so rand_se is invariant to constant additive TE
+    y_shifted = y_work - t_obs * (xv > 0).astype(np.float64)
+    t_shifted_ref = W_ref @ y_shifted
+    rand_se = float(np.std(t_shifted_ref, ddof=1)) if len(t_shifted_ref) > 1 else 0.0
 
     if studentize:
         se_obs, _ = _neyman_se_single(y_work, xv)
@@ -363,7 +422,11 @@ def fisher_ci(
     """
     Confidence interval for the average treatment effect under the `tw-balance` design.
 
-    Supports both 50/50 and unequal `treat_frac` pools.
+    Supports both 50/50 and unequal `treat_frac` pools. Note that randomization-based CIs
+    (`method="studentized"` and `method="inverted"`) impute potential outcomes under constant
+    additive effects (or smooth HTE) and can under-cover under extreme single-unit HTE outliers
+    (e.g., one unit with `tau_0 = 50` landing in control). Use `method="neyman"` when
+    `var_ratio` is extreme at small `n`.
     """
     if not (0.0 < alpha < 0.5):
         raise ValueError(f"alpha must be in (0, 0.5), got {alpha}")
