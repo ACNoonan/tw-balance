@@ -1,4 +1,4 @@
-"""Verification suite for tw-balance (passes under `python -W error`)."""
+"""Verification suite for tw-balance v0.2.0 (passes under `python -W error`)."""
 
 from __future__ import annotations
 
@@ -10,7 +10,9 @@ import numpy as np
 
 from tw_balance import (
     balance_metrics,
+    balance_multi_arm,
     balance_split,
+    fisher_ci,
     fisher_test,
     randomization_pool,
     top_waterfill_bias,
@@ -40,39 +42,47 @@ def test_top_waterfill_structural_invariants() -> None:
         assert float(np.max(np.abs(r))) <= 1.0 + 1e-12
 
 
-def test_balance_split_modes_and_negative_controls() -> None:
+def test_balance_split_modes_odd_n_and_negative_controls() -> None:
     X = _make_skewed_b2b(80, p=8, seed=42)
     for mode in ("hybrid", "rbf", "mahal"):
-        res = balance_split(X, mode=mode, seed=7)
-        assert res.x.shape == (80,)
-        assert int(np.sum(res.mask_treat)) == 40
-        assert int(np.sum(res.mask_control)) == 40
-        assert int(round(float(np.sum(res.x)))) == 0
-        m2 = balance_metrics(X, res.x)
-        assert abs(m2.d_mahal - res.metrics.d_mahal) < 1e-9
-        assert abs(m2.mmd2 - res.metrics.mmd2) < 1e-9
+        for solver in ("sdp", "swap"):
+            res = balance_split(X, mode=mode, solver=solver, seed=7)
+            assert res.x.shape == (80,)
+            assert int(np.sum(res.mask_treat)) == 40
+            assert int(np.sum(res.mask_control)) == 40
+            assert int(round(float(np.sum(res.x)))) == 0
+            m2 = balance_metrics(X, res.x)
+            assert abs(m2.d_mahal - res.metrics.d_mahal) < 1e-9
+            assert abs(m2.mmd2 - res.metrics.mmd2) < 1e-9
 
-    # Negative controls: odd n and imbalanced x must raise ValueError
-    caught_odd = False
-    try:
-        balance_split(X[:79])
-    except ValueError:
-        caught_odd = True
-    assert caught_odd
+    # Odd n supported natively with exact |n_T - n_C| == 1
+    res_odd = balance_split(X[:79], mode="hybrid", seed=13)
+    assert abs(int(round(float(np.sum(res_odd.x))))) == 1
+    pool_odd = randomization_pool(X[:79], n_splits=60, mode="rbf", seed=13)
+    assert pool_odd.unique_splits >= 55
+    assert np.all(np.abs(pool_odd.pool.sum(axis=1)) == 1.0)
+    # Odd n still preserves exact marginal symmetry E[x_i] ~ 0
+    assert abs(float(np.mean(pool_odd.pool))) < 0.05
 
-    caught_imbal = False
-    try:
-        balance_metrics(X, np.ones(80))
-    except ValueError:
-        caught_imbal = True
-    assert caught_imbal
+    # Negative controls: n < 4, NaN without impute, and imbalanced x must raise ValueError
+    for bad_call in [
+        lambda: balance_split(X[:3]),
+        lambda: balance_metrics(X, np.ones(80)),
+        lambda: balance_split(np.where(np.arange(80)[:, None] == 0, np.nan, X)),
+    ]:
+        caught = False
+        try:
+            bad_call()
+        except ValueError:
+            caught = True
+        assert caught
 
 
 def test_beats_rerandomization_1000() -> None:
     X = _make_skewed_b2b(120, p=8, seed=101)
     res_hyb = balance_split(X, mode="hybrid", seed=1)
+    res_swap = balance_split(X, mode="hybrid", solver="swap", seed=1)
 
-    # Best of 1,000 random balanced splits on D_M
     rng = np.random.default_rng(1)
     Z = (X - X.mean(0)) / X.std(0)
     inv_cov = np.linalg.inv(np.cov(Z, rowvar=False) + 1e-6 * np.eye(8))
@@ -87,50 +97,136 @@ def test_beats_rerandomization_1000() -> None:
             best_dm = dm
             best_x = cand
     rer_m = balance_metrics(X, best_x)
-    assert res_hyb.metrics.d_mahal < rer_m.d_mahal * 0.5, (
-        f"Expected TW_Hyb D_M << Rerand_1000: {res_hyb.metrics.d_mahal} vs {rer_m.d_mahal}"
-    )
-    assert res_hyb.metrics.mmd2 < rer_m.mmd2 * 0.5, (
-        f"Expected TW_Hyb MMD^2 << Rerand_1000: {res_hyb.metrics.mmd2} vs {rer_m.mmd2}"
-    )
+    for label, res in [("sdp", res_hyb), ("swap", res_swap)]:
+        assert res.metrics.d_mahal < rer_m.d_mahal * 0.5, f"{label} D_M: {res.metrics.d_mahal} vs {rer_m.d_mahal}"
+        assert res.metrics.mmd2 < rer_m.mmd2 * 0.5, f"{label} MMD^2: {res.metrics.mmd2} vs {rer_m.mmd2}"
 
 
-def test_randomization_pool_and_fisher_inference() -> None:
+def test_strata_weights_impute_and_large_scale() -> None:
+    rng = np.random.default_rng(303)
+    # 1. Mixed even and odd strata (sizes 15, 25, 20, 14 => total n = 74 even!)
+    strata = np.array(["A"] * 15 + ["B"] * 25 + ["C"] * 20 + ["D"] * 14, dtype=object)
+    X = _make_skewed_b2b(74, p=8, seed=303)
+    res = balance_split(X, strata=strata, mode="hybrid", seed=17)
+    assert int(round(float(np.sum(res.x)))) == 0  # Global exact 37 vs 37!
+    for lbl in ("A", "B", "C", "D"):
+        idx = np.where(strata == lbl)[0]
+        assert abs(int(round(float(np.sum(res.x[idx]))))) == len(idx) % 2
+
+    pr_st = randomization_pool(X, n_splits=80, strata=strata, mode="rbf", seed=17)
+    assert pr_st.unique_splits >= 75
+    assert np.all(np.abs(pr_st.pool.sum(axis=1)) < 1e-9)
+
+    # 2. Large stratified scale: n = 4,000 across 20 strata of 200 (must stay fast and low-RAM!)
+    X_big = rng.normal(0.0, 1.0, size=(4000, 8))
+    strata_big = np.repeat(np.arange(20), 200)
+    res_big = balance_split(X_big, strata=strata_big, solver="swap", polish_passes=10, seed=5)
+    assert int(round(float(np.sum(res_big.x)))) == 0
+    assert res_big.ms < 3000.0, f"Stratified n=4000 too slow: {res_big.ms:.1f} ms"
+    assert res_big.metrics.d_mahal < 0.05
+
+    # 3. Feature weights tighten hero covariate SMD in mode="hybrid"
+    X_w = rng.normal(0.0, 1.0, size=(80, 16))
+    w = np.array([25.0] + [1.0] * 15)
+    smds_w = []
+    smds_u = []
+    Z0 = (X_w[:, 0] - X_w[:, 0].mean()) / X_w[:, 0].std()
+    for s in range(10):
+        rw = balance_split(X_w, mode="hybrid", weights=w, seed=s)
+        ru = balance_split(X_w, mode="hybrid", seed=s)
+        smds_w.append(abs(float(Z0[rw.mask_treat].mean() - Z0[rw.mask_control].mean())))
+        smds_u.append(abs(float(Z0[ru.mask_treat].mean() - Z0[ru.mask_control].mean())))
+    assert float(np.mean(smds_w)) < float(np.mean(smds_u)) * 0.55, (
+        f"Weighted hybrid SMD did not shrink hero col: {np.mean(smds_w)} vs {np.mean(smds_u)}"
+    )
+
+    # 4. Median imputation + missingness indicators
+    X_nan = X.copy()
+    X_nan[[0, 5, 11, 20], 1] = np.nan
+    X_nan[[3, 19], 4] = np.nan
+    res_imp = balance_split(X_nan, impute="median", seed=9)
+    assert int(round(float(np.sum(res_imp.x)))) == 0
+    assert np.isfinite(res_imp.metrics.d_mahal) and np.isfinite(res_imp.metrics.mmd2)
+
+
+def test_multi_arm_recursive_bisection() -> None:
+    X = _make_skewed_b2b(120, p=8, seed=404)
+    for k in (4, 8):
+        mres = balance_multi_arm(X, n_arms=k, mode="hybrid", seed=19)
+        assert mres.arms.shape == (120,)
+        assert len(mres.counts) == k
+        assert sum(mres.counts) == 120
+        assert max(mres.counts) - min(mres.counts) <= 1
+        assert mres.max_pairwise_dm < 0.35
+
+    caught = False
+    try:
+        balance_multi_arm(X, n_arms=3)
+    except ValueError:
+        caught = True
+    assert caught
+
+
+def test_randomization_pool_fisher_test_and_ci() -> None:
     X = _make_skewed_b2b(80, p=8, seed=202)
-    pool_res = randomization_pool(X, n_splits=150, mode="hybrid", seed=12)
-    assert pool_res.unique_splits >= 145
+    pool_res = randomization_pool(X, n_splits=160, mode="hybrid", seed=12)
+    assert pool_res.unique_splits >= 155
     assert pool_res.frac_locked_90 < 0.01
 
-    # Construct unit-variance outcome correlated with covariates
     Z = (X - X.mean(0)) / X.std(0)
     rng = np.random.default_rng(5)
     y0 = Z[:, 0] + 0.5 * Z[:, 1] ** 2 + rng.normal(0.0, 0.5, size=80)
     y0 = (y0 - y0.mean()) / y0.std()
 
-    # Exact FRI under sharp null across all 150 draws
+    # Exact FRI (unadjusted & studentized Ridge-CUPED) under sharp null
     null_rej = 0
-    for m in range(150):
+    null_rej_stud = 0
+    for m in range(160):
         ref = np.delete(pool_res.pool, m, axis=0)
         fr = fisher_test(y0, pool_res.pool[m], ref)
+        fr_s = fisher_test(y0, pool_res.pool[m], ref, X=X, adjust="ridge", studentize=True)
         if fr.p_value <= 0.05:
             null_rej += 1
-    assert null_rej / 150.0 <= 0.06, f"Null Type-I error too high: {null_rej / 150.0}"
+        if fr_s.p_value <= 0.05:
+            null_rej_stud += 1
+    assert null_rej / 160.0 <= 0.06, f"Null Type-I too high: {null_rej / 160.0}"
+    assert null_rej_stud / 160.0 <= 0.07, f"Studentized Ridge null Type-I too high: {null_rej_stud / 160.0}"
 
-    # Alternative tau = 0.45 should show strong power (> 0.80)
+    # Alternative tau = 0.45: strong power + studentized & inverted CIs narrower than Neyman & well-calibrated
+    tau = 0.45
     alt_rej = 0
-    for m in range(150):
+    cov_stud = 0
+    cov_inv = 0
+    widths_ney = []
+    widths_stud = []
+    widths_inv = []
+    for m in range(160):
         x_m = pool_res.pool[m]
-        y_obs = y0 + 0.45 * (x_m > 0)
+        y_obs = y0 + tau * (x_m > 0)
         ref = np.delete(pool_res.pool, m, axis=0)
-        fr = fisher_test(y_obs, x_m, ref)
+        fr = fisher_test(y_obs, x_m, ref, studentize=True)
         if fr.p_value <= 0.05:
             alt_rej += 1
-    assert alt_rej / 150.0 >= 0.80, f"Alternative power too low: {alt_rej / 150.0}"
+        ci_n = fisher_ci(y_obs, x_m, ref, method="neyman")
+        ci_s = fisher_ci(y_obs, x_m, ref, method="studentized", X=X, adjust="ridge")
+        ci_i = fisher_ci(y_obs, x_m, ref, method="inverted")
+        widths_ney.append(ci_n.width)
+        widths_stud.append(ci_s.width)
+        widths_inv.append(ci_i.width)
+        if ci_s.ci_low <= tau <= ci_s.ci_high:
+            cov_stud += 1
+        if ci_i.ci_low <= tau <= ci_i.ci_high:
+            cov_inv += 1
+
+    assert alt_rej / 160.0 >= 0.80, f"Alternative power too low: {alt_rej / 160.0}"
+    assert cov_stud / 160.0 >= 0.90, f"Studentized CI coverage too low: {cov_stud / 160.0}"
+    assert cov_inv / 160.0 >= 0.90, f"Inverted CI coverage too low: {cov_inv / 160.0}"
+    assert float(np.mean(widths_stud)) < float(np.mean(widths_ney)) * 0.80
+    assert float(np.mean(widths_inv)) < float(np.mean(widths_ney)) * 0.85
 
 
 def test_high_dim_p_gt_n_and_collinear_no_collapse() -> None:
     rng = np.random.default_rng(99)
-    # High-dimensional p > n (n=40, p=60): sample covariance is singular; must not collapse splits
     F = rng.normal(0.0, 1.0, size=(40, 5))
     X_hd = F @ rng.normal(0.0, 1.0, size=(5, 60)) + rng.normal(0.0, 0.6, size=(40, 60))
     for mode in ("hybrid", "rbf", "mahal"):
@@ -138,7 +234,6 @@ def test_high_dim_p_gt_n_and_collinear_no_collapse() -> None:
         assert pr.unique_splits >= 90, f"p>n split collapse in mode={mode}: {pr.unique_splits}/120"
         assert pr.frac_locked_90 < 0.05, f"p>n pair locking in mode={mode}: {pr.frac_locked_90}"
 
-    # Collinear + duplicate + constant zero-variance columns
     X_base = rng.normal(0.0, 1.0, size=(40, 6))
     X_col = np.column_stack([X_base, X_base[:, 0], np.full(40, 3.14)])
     res = balance_split(X_col, mode="hybrid", seed=11)
@@ -146,30 +241,73 @@ def test_high_dim_p_gt_n_and_collinear_no_collapse() -> None:
     assert np.isfinite(res.metrics.d_mahal) and np.isfinite(res.metrics.mmd2)
 
 
-def test_cli_csv_roundtrip() -> None:
+def test_cli_csv_roundtrip_and_v02_flags() -> None:
     X = _make_skewed_b2b(40, p=4, seed=77)
+    X[2, 1] = np.nan
+    strata = ["ent"] * 16 + ["smb"] * 24
     with tempfile.TemporaryDirectory() as td:
         in_csv = Path(td) / "accounts.csv"
         out_csv = Path(td) / "assign.csv"
+        out_4 = Path(td) / "assign4.csv"
         with in_csv.open("w", encoding="utf-8", newline="") as f:
             w = csv.writer(f)
-            w.writerow(["acct_id", "f0", "f1", "f2", "f3"])
-            for i, row in enumerate(X):
-                w.writerow([f"acct_{i}", *[f"{v:.6f}" for v in row]])
-        rc = cli_main([str(in_csv), "--id-col", "0", "--mode", "hybrid", "--seed", "7", "--out", str(out_csv)])
+            w.writerow(["acct_id", "tier", "f0", "f1", "f2", "f3"])
+            for i, (st, row) in enumerate(zip(strata, X)):
+                w.writerow([f"acct_{i}", st, *["" if np.isnan(v) else f"{v:.6f}" for v in row]])
+
+        rc = cli_main(
+            [
+                str(in_csv),
+                "--id-col",
+                "0",
+                "--strata-col",
+                "1",
+                "--impute",
+                "median",
+                "--weights",
+                "5,1,1,1",
+                "--solver",
+                "swap",
+                "--mode",
+                "hybrid",
+                "--seed",
+                "7",
+                "--out",
+                str(out_csv),
+            ]
+        )
         assert rc == 0
         with out_csv.open("r", encoding="utf-8") as f:
             out_rows = list(csv.DictReader(f))
         assert len(out_rows) == 40
-        n_t = sum(1 for r in out_rows if r["arm"] == "T")
-        assert n_t == 20
+        assert sum(1 for r in out_rows if r["arm"] == "T") == 20
+        # Exact balance within each stratum
+        assert sum(1 for r in out_rows[:16] if r["arm"] == "T") == 8
+        assert sum(1 for r in out_rows[16:] if r["arm"] == "T") == 12
+
+        # 4-arm CLI mode (without strata)
+        in_csv4 = Path(td) / "accounts4.csv"
+        with in_csv4.open("w", encoding="utf-8", newline="") as f:
+            w = csv.writer(f)
+            w.writerow(["acct_id", "f0", "f1", "f2", "f3"])
+            for i, row in enumerate(X):
+                w.writerow([f"acct_{i}", *["" if np.isnan(v) else f"{v:.6f}" for v in row]])
+        rc4 = cli_main([str(in_csv4), "--id-col", "0", "--impute", "median", "--arms", "4", "--out", str(out_4)])
+        assert rc4 == 0
+        with out_4.open("r", encoding="utf-8") as f:
+            r4 = list(csv.DictReader(f))
+        assert len(r4) == 40
+        for a in range(4):
+            assert sum(1 for r in r4 if r["arm"] == f"arm_{a}") == 10
 
 
 if __name__ == "__main__":
     test_top_waterfill_structural_invariants()
-    test_balance_split_modes_and_negative_controls()
+    test_balance_split_modes_odd_n_and_negative_controls()
     test_beats_rerandomization_1000()
-    test_randomization_pool_and_fisher_inference()
+    test_strata_weights_impute_and_large_scale()
+    test_multi_arm_recursive_bisection()
+    test_randomization_pool_fisher_test_and_ci()
     test_high_dim_p_gt_n_and_collinear_no_collapse()
-    test_cli_csv_roundtrip()
-    print("[tw-balance] ALL 6 TEST GROUPS PASSED (0 warnings, 0 failures).")
+    test_cli_csv_roundtrip_and_v02_flags()
+    print("[tw-balance v0.2.0] ALL 8 TEST GROUPS PASSED (0 warnings, 0 failures).")

@@ -521,12 +521,15 @@ def run_pillar4_adversarial_and_gate2() -> dict:
 
     # 4D. Gate 2 Negative Controls
     g2 = {}
-    # Odd n rejected
+    # n < 4 rejected; odd n >= 5 supported natively with |sum(x)| == 1
     try:
-        balance_split(np.zeros((41, 4)), seed=1)
-        raise AssertionError("Odd n should raise ValueError")
+        balance_split(np.zeros((3, 4)), seed=1)
+        raise AssertionError("n < 4 should raise ValueError")
     except ValueError:
-        g2["rejects_odd_n"] = True
+        g2["rejects_n_lt_4"] = True
+    res_odd = balance_split(np.random.default_rng(1).normal(size=(41, 4)), seed=1)
+    assert abs(int(round(float(np.sum(res_odd.x))))) == 1
+    g2["supports_odd_n"] = True
 
     # NaN rejected
     X_nan = np.ones((10, 3))

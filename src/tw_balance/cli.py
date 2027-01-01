@@ -10,70 +10,146 @@ from pathlib import Path
 
 import numpy as np
 
-from .core import balance_split
+from .core import balance_multi_arm, balance_split
+
+
+def _parse_float_or_nan(cell: str) -> float:
+    s = cell.strip()
+    if s == "" or s.lower() in {"na", "nan", "null", "none"}:
+        return float("nan")
+    return float(s)
+
+
+def _read_csv(
+    path: Path,
+    id_col: int | None,
+    strata_col: int | None,
+    has_header: bool,
+) -> tuple[list[str], list[str], np.ndarray, np.ndarray | None]:
+    with path.open("r", encoding="utf-8", newline="") as f:
+        rows = list(csv.reader(f))
+    if not rows:
+        raise ValueError(f"Empty CSV: {path}")
+    header = rows[0] if has_header else [f"col_{i}" for i in range(len(rows[0]))]
+    data_rows = rows[1:] if has_header else rows
+
+    skip_cols = {c for c in (id_col, strata_col) if c is not None}
+    ids: list[str] = []
+    strata_vals: list[str] = []
+    feats: list[list[float]] = []
+    for idx, r in enumerate(data_rows):
+        if not r or all(not c.strip() for c in r):
+            continue
+        ids.append(r[id_col] if id_col is not None else str(idx))
+        if strata_col is not None:
+            strata_vals.append(r[strata_col].strip())
+        feats.append([_parse_float_or_nan(c) for j, c in enumerate(r) if j not in skip_cols])
+
+    strata_arr = np.asarray(strata_vals, dtype=object) if strata_col is not None else None
+    return header, ids, np.asarray(feats, dtype=np.float64), strata_arr
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="Balanced 50/50 A/B covariate split via Bisection SDP + Top-Waterfill")
-    ap.add_argument("input_csv", type=Path, help="Numeric CSV of covariates (header optional with --no-header)")
-    ap.add_argument("--mode", choices=["hybrid", "rbf", "mahal"], default="hybrid")
-    ap.add_argument("--draws", type=int, default=8)
-    ap.add_argument("--no-polish", action="store_true")
-    ap.add_argument("--seed", type=int, default=42)
-    ap.add_argument("--no-header", action="store_true")
-    ap.add_argument("--id-col", type=int, default=None, help="0-based column index to treat as unit ID (excluded from covariates)")
-    ap.add_argument("--out", type=Path, default=None, help="Output CSV path (unit_index, arm)")
-    ap.add_argument("--json", action="store_true", help="Print JSON summary to stdout")
-    args = ap.parse_args(argv)
+    parser = argparse.ArgumentParser(
+        prog="tw-balance",
+        description="Balanced A/B covariate matching via Bisection SDP + Top-Waterfill rounding.",
+    )
+    parser.add_argument("input_csv", type=Path, help="Input CSV with numeric covariate columns")
+    parser.add_argument("--mode", choices=["hybrid", "rbf", "mahal"], default="hybrid")
+    parser.add_argument("--solver", choices=["sdp", "swap"], default="sdp", help="Optimization solver")
+    parser.add_argument("--arms", type=int, default=2, help="Number of balanced arms (power of 2: 2, 4, 8)")
+    parser.add_argument("--draws", type=int, default=8, help="Number of randomized rounding draws")
+    parser.add_argument("--polish-passes", type=int, default=25, help="Max 1-swap polish passes")
+    parser.add_argument("--no-polish", action="store_true", help="Disable 1-swap local polish")
+    parser.add_argument("--seed", type=int, default=42, help="Random seed")
+    parser.add_argument("--no-header", action="store_true", help="CSV has no header row")
+    parser.add_argument("--id-col", type=int, default=None, help="0-based ID column index (excluded from covariates)")
+    parser.add_argument("--strata-col", type=int, default=None, help="0-based stratum column index for hard blocking")
+    parser.add_argument("--weights", type=str, default=None, help="Comma-separated covariate weights (length p)")
+    parser.add_argument("--impute", choices=["median"], default=None, help="Median-impute NaNs with missingness flags")
+    parser.add_argument("--out", type=Path, default=None, help="Output CSV path (id,arm)")
+    parser.add_argument("--json", action="store_true", help="Print JSON summary to stdout")
+    args = parser.parse_args(argv)
 
-    rows = []
-    unit_ids = []
-    with args.input_csv.open("r", encoding="utf-8", newline="") as f:
-        reader = csv.reader(f)
-        if not args.no_header:
-            next(reader, None)
-        for idx, row in enumerate(reader):
-            if not row:
-                continue
-            if args.id_col is not None:
-                unit_ids.append(row[args.id_col])
-                vals = [float(v) for j, v in enumerate(row) if j != args.id_col]
-            else:
-                unit_ids.append(str(idx))
-                vals = [float(v) for v in row]
-            rows.append(vals)
+    _, ids, X, strata = _read_csv(args.input_csv, args.id_col, args.strata_col, has_header=not args.no_header)
+    weights = np.asarray([float(v) for v in args.weights.split(",")], dtype=np.float64) if args.weights else None
 
-    X = np.asarray(rows, dtype=np.float64)
-    res = balance_split(X, mode=args.mode, n_draws=args.draws, polish=not args.no_polish, seed=args.seed)
+    if args.arms == 2:
+        res = balance_split(
+            X,
+            mode=args.mode,
+            n_draws=args.draws,
+            polish=not args.no_polish,
+            polish_passes=args.polish_passes,
+            solver=args.solver,
+            weights=weights,
+            impute=args.impute,
+            strata=strata,
+            seed=args.seed,
+        )
+        labels = ["T" if v > 0 else "C" for v in res.x]
+        summary = {
+            "n": len(ids),
+            "p": int(X.shape[1]),
+            "arms": 2,
+            "mode": res.mode,
+            "solver": args.solver,
+            "d_mahal": round(res.metrics.d_mahal, 6),
+            "l2_imbal": round(res.metrics.l2_imbal, 6),
+            "max_smd": round(res.metrics.max_smd, 6),
+            "mmd2": round(res.metrics.mmd2, 8),
+            "ms": round(res.ms, 2),
+        }
+    else:
+        if strata is not None:
+            raise ValueError("--strata-col is currently supported for --arms 2 only")
+        mres = balance_multi_arm(
+            X,
+            n_arms=args.arms,
+            mode=args.mode,
+            n_draws=args.draws,
+            polish=not args.no_polish,
+            polish_passes=args.polish_passes,
+            solver=args.solver,
+            weights=weights,
+            impute=args.impute,
+            seed=args.seed,
+        )
+        labels = [f"arm_{a}" for a in mres.arms]
+        summary = {
+            "n": len(ids),
+            "p": int(X.shape[1]),
+            "arms": args.arms,
+            "counts": list(mres.counts),
+            "mode": mres.mode,
+            "solver": args.solver,
+            "max_pairwise_dm": round(mres.max_pairwise_dm, 6),
+            "max_pairwise_mmd2": round(mres.max_pairwise_mmd2, 8),
+            "ms": round(mres.ms, 2),
+        }
 
     if args.out is not None:
         with args.out.open("w", encoding="utf-8", newline="") as f:
             w = csv.writer(f)
-            w.writerow(["unit_id", "arm"])
-            for uid, xv in zip(unit_ids, res.x):
-                w.writerow([uid, "T" if xv > 0 else "C"])
+            w.writerow(["id", "arm"])
+            for uid, lbl in zip(ids, labels):
+                w.writerow([uid, lbl])
 
-    summary = {
-        "n": int(X.shape[0]),
-        "p": int(X.shape[1]),
-        "mode": res.mode,
-        "d_mahal": round(res.metrics.d_mahal, 5),
-        "l2_imbal": round(res.metrics.l2_imbal, 5),
-        "max_smd": round(res.metrics.max_smd, 5),
-        "mmd2": round(res.metrics.mmd2, 6),
-        "ms": round(res.ms, 2),
-    }
     if args.json:
         print(json.dumps(summary, indent=2))
+    elif args.arms == 2:
+        print(
+            f"[tw-balance] n={summary['n']} p={summary['p']} mode={summary['mode']} solver={args.solver} | "
+            f"D_M={summary['d_mahal']:.4f} L2={summary['l2_imbal']:.4f} "
+            f"max|SMD|={summary['max_smd']:.4f} MMD^2={summary['mmd2']:.6f} ({summary['ms']:.1f} ms)"
+        )
     else:
         print(
-            f"[tw-balance] n={summary['n']} p={summary['p']} mode={summary['mode']} | "
-            f"D_M={summary['d_mahal']:.4f} L2={summary['l2_imbal']:.4f} max|SMD|={summary['max_smd']:.4f} "
-            f"MMD^2={summary['mmd2']:.6f} ({summary['ms']:.1f} ms)",
-            file=sys.stderr,
+            f"[tw-balance] n={summary['n']} p={summary['p']} arms={args.arms} counts={summary['counts']} | "
+            f"max_D_M={summary['max_pairwise_dm']:.4f} max_MMD^2={summary['max_pairwise_mmd2']:.6f} ({summary['ms']:.1f} ms)"
         )
     return 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    sys.exit(main())
