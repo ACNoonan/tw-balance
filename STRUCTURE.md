@@ -3,7 +3,7 @@
 **Kind: artifact.** Standalone Python library (`numpy` + `scipy` only) implementing balanced A/B (50/50, unequal holdouts, and `2^k`-arm) covariate matching via Bisection SDP + Top-Waterfill rounding, exact covariate-adjusted Fisher randomization inference, and spectral robustness control.
 
 ```
-pyproject.toml                          PEP 621 package metadata & `tw-balance` CLI entrypoint (v0.3.1)
+pyproject.toml                          PEP 621 package metadata & `tw-balance` CLI entrypoint (v0.3.2)
 README.md                               what it is, quick start, options, CLI, and a benchmark summary
 STRUCTURE.md                            this file
 LICENSE                                 MIT license

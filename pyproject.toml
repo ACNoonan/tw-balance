@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "tw-balance"
-version = "0.3.1"
+version = "0.3.2"
 description = "Balanced treatment/control assignment for A/B tests and randomized experiments (covariate balancing, unequal holdouts, multi-arm) with Fisher randomization inference"
 readme = "README.md"
 license = "MIT"
