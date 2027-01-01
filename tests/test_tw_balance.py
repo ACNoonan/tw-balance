@@ -128,6 +128,24 @@ def test_randomization_pool_and_fisher_inference() -> None:
     assert alt_rej / 150.0 >= 0.80, f"Alternative power too low: {alt_rej / 150.0}"
 
 
+def test_high_dim_p_gt_n_and_collinear_no_collapse() -> None:
+    rng = np.random.default_rng(99)
+    # High-dimensional p > n (n=40, p=60): sample covariance is singular; must not collapse splits
+    F = rng.normal(0.0, 1.0, size=(40, 5))
+    X_hd = F @ rng.normal(0.0, 1.0, size=(5, 60)) + rng.normal(0.0, 0.6, size=(40, 60))
+    for mode in ("hybrid", "rbf", "mahal"):
+        pr = randomization_pool(X_hd, n_splits=120, mode=mode, seed=7)
+        assert pr.unique_splits >= 90, f"p>n split collapse in mode={mode}: {pr.unique_splits}/120"
+        assert pr.frac_locked_90 < 0.05, f"p>n pair locking in mode={mode}: {pr.frac_locked_90}"
+
+    # Collinear + duplicate + constant zero-variance columns
+    X_base = rng.normal(0.0, 1.0, size=(40, 6))
+    X_col = np.column_stack([X_base, X_base[:, 0], np.full(40, 3.14)])
+    res = balance_split(X_col, mode="hybrid", seed=11)
+    assert int(round(float(np.sum(res.x)))) == 0
+    assert np.isfinite(res.metrics.d_mahal) and np.isfinite(res.metrics.mmd2)
+
+
 def test_cli_csv_roundtrip() -> None:
     X = _make_skewed_b2b(40, p=4, seed=77)
     with tempfile.TemporaryDirectory() as td:
@@ -152,5 +170,6 @@ if __name__ == "__main__":
     test_balance_split_modes_and_negative_controls()
     test_beats_rerandomization_1000()
     test_randomization_pool_and_fisher_inference()
+    test_high_dim_p_gt_n_and_collinear_no_collapse()
     test_cli_csv_roundtrip()
-    print("[tw-balance] ALL 5 TEST GROUPS PASSED (0 warnings, 0 failures).")
+    print("[tw-balance] ALL 6 TEST GROUPS PASSED (0 warnings, 0 failures).")

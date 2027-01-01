@@ -75,7 +75,9 @@ def _standardize(X: np.ndarray) -> np.ndarray:
 def _build_kernel_bundle(Z: np.ndarray) -> dict[str, np.ndarray]:
     n, p = Z.shape
     cov = np.cov(Z, rowvar=False) if p > 1 else np.array([[float(np.var(Z, ddof=1))]])
-    cov = np.atleast_2d(cov) + 1e-6 * np.eye(p)
+    # Classical Mahalanobis when p < n - 1; ridge-regularized when p >= n - 1 (singular sample cov)
+    reg = 1e-6 if p < n - 1 else max(0.5, float(p) / float(n))
+    cov = np.atleast_2d(cov) + reg * np.eye(p)
     inv_cov = np.linalg.inv(cov)
     eigvals, eigvecs = np.linalg.eigh(inv_cov)
     sqrt_inv = eigvecs @ np.diag(np.sqrt(np.maximum(eigvals, 1e-12))) @ eigvecs.T
